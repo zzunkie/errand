@@ -1,0 +1,331 @@
+package bridge
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"iter"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/a2aproject/a2a-go/v2/a2asrv"
+
+	"github.com/zzunkie/errand/internal/errandrealm"
+	"github.com/zzunkie/errand/internal/gnochain"
+)
+
+// Metadata keys the bridge puts on tasks and events.
+const (
+	MetaTaskID = "errand.taskId" // the realm's task id
+	MetaRealm  = "errand.realm"  // the realm path
+	MetaPage   = "errand.page"   // gnoweb page of the task
+	MetaTx     = "errand.tx"     // hash of the transaction behind the event
+	MetaBlock  = "errand.block"  // block height of the realm state the event reports
+)
+
+// Executor implements a2asrv.AgentExecutor on top of an errand realm.
+type Executor struct {
+	Realm   *errandrealm.Realm
+	Card    *errandrealm.Card
+	Poll    time.Duration
+	MaxWait time.Duration
+}
+
+// Execute handles a new message (SubmitTask) or a reply to a task waiting
+// for input (AnswerTask), then follows the task on chain.
+func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter.Seq2[a2a.Event, error] {
+	return func(yield func(a2a.Event, error) bool) {
+		if ec.StoredTask != nil {
+			e.answer(ctx, ec, yield)
+			return
+		}
+
+		task := a2a.NewSubmittedTask(ec, ec.Message)
+		task.Metadata = map[string]any{MetaRealm: e.Realm.Path}
+
+		skill, input, err := ParseRequest(e.Card, ec.Message)
+		if err != nil {
+			if yield(task, nil) {
+				yield(e.status(ec, a2a.TaskStateRejected, err.Error(), nil), nil)
+			}
+			return
+		}
+		id, rc, err := e.Realm.Submit(skill, input, string(ec.TaskID))
+		var refused *gnochain.ChainError
+		if errors.As(err, &refused) {
+			// The realm checked the input and refused it; nothing was stored.
+			if yield(task, nil) {
+				yield(e.status(ec, a2a.TaskStateRejected, "the realm refused the task: "+refused.Msg, nil), nil)
+			}
+			return
+		}
+		if err != nil {
+			yield(nil, fmt.Errorf("submit to %s: %w", e.Realm.Path, err))
+			return
+		}
+		task.Metadata[MetaTaskID] = id
+		task.Metadata[MetaPage] = e.Realm.TaskURL(id)
+		task.Metadata[MetaTx] = rc.Hash
+		task.Metadata[MetaBlock] = rc.Height
+		if !yield(task, nil) {
+			return
+		}
+		e.follow(ctx, ec, id, "submitted", "", yield)
+	}
+}
+
+// answer forwards the client's reply to a task in input-required.
+func (e *Executor) answer(ctx context.Context, ec *a2asrv.ExecutorContext, yield func(a2a.Event, error) bool) {
+	id, _ := ec.StoredTask.Metadata[MetaTaskID].(string)
+	if id == "" {
+		yield(nil, fmt.Errorf("task %s has no errand task id: %w", ec.TaskID, a2a.ErrInvalidParams))
+		return
+	}
+	st, ok, err := e.Realm.Status(id)
+	if err != nil || !ok {
+		yield(nil, fmt.Errorf("read task %s: %v", id, err))
+		return
+	}
+	if st.State == "input-required" {
+		reply := TextOf(ec.Message)
+		if reply == "" {
+			yield(nil, fmt.Errorf("the reply has no text: %w", a2a.ErrInvalidParams))
+			return
+		}
+		rc, err := e.Realm.Do("AnswerTask", id, reply)
+		var refused *gnochain.ChainError
+		if errors.As(err, &refused) {
+			yield(nil, fmt.Errorf("%s: %w", refused.Msg, a2a.ErrInvalidParams))
+			return
+		}
+		if err != nil {
+			yield(nil, err)
+			return
+		}
+		if !yield(e.status(ec, a2a.TaskStateWorking, "Reply recorded on chain; the worker continues.", rc), nil) {
+			return
+		}
+		e.follow(ctx, ec, id, "working", reply, yield)
+		return
+	}
+	e.follow(ctx, ec, id, "", "", yield)
+}
+
+// follow reads the task until it ends, needs input, the request goes away,
+// or MaxWait passes, and turns every change into an A2A event.
+func (e *Executor) follow(ctx context.Context, ec *a2asrv.ExecutorContext, id, lastState, lastNote string, yield func(a2a.Event, error) bool) {
+	deadline := time.Now().Add(e.MaxWait)
+	tick := time.NewTicker(e.Poll)
+	defer tick.Stop()
+	for {
+		st, ok, err := e.Realm.Status(id)
+		if err == nil && ok && (st.State != lastState || st.Note != lastNote) {
+			lastState, lastNote = st.State, st.Note
+			if !e.emit(ec, id, st, yield) || terminalOrPaused(st.State) {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			return // the task goes on in the realm; GetTask shows the last state seen
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func terminalOrPaused(state string) bool {
+	switch state {
+	case "completed", "failed", "canceled", "rejected", "input-required":
+		return true
+	}
+	return false
+}
+
+func (e *Executor) emit(ec *a2asrv.ExecutorContext, id string, st errandrealm.Status, yield func(a2a.Event, error) bool) bool {
+	page := e.Realm.TaskURL(id)
+	at := " (block " + strconv.FormatInt(st.Updated, 10) + ", " + page + ")"
+	switch st.State {
+	case "submitted":
+		return yield(e.status(ec, a2a.TaskStateSubmitted, "Recorded on chain as task "+id+"; waiting for a worker"+at, nil), nil)
+	case "working":
+		return yield(e.status(ec, a2a.TaskStateWorking, "Claimed by worker "+st.Worker+at, nil), nil)
+	case "input-required":
+		return yield(e.status(ec, a2a.TaskStateInputRequired, st.Note, nil), nil)
+	case "completed":
+		art := a2a.NewArtifactEvent(ec, a2a.NewTextPart(st.Result))
+		art.Artifact.Name = "result"
+		art.Artifact.Metadata = map[string]any{MetaTaskID: id, MetaPage: page, MetaBlock: st.Updated}
+		if !yield(art, nil) {
+			return false
+		}
+		by := "Completed by worker " + st.Worker
+		if st.Worker == e.Realm.Address() {
+			by = "Completed by the realm in the submitting transaction"
+		}
+		return yield(e.status(ec, a2a.TaskStateCompleted, by+at, nil), nil)
+	case "failed":
+		return yield(e.status(ec, a2a.TaskStateFailed, st.Note+at, nil), nil)
+	case "rejected":
+		return yield(e.status(ec, a2a.TaskStateRejected, st.Note+at, nil), nil)
+	case "canceled":
+		return yield(e.status(ec, a2a.TaskStateCanceled, "Canceled"+at, nil), nil)
+	}
+	return true
+}
+
+func (e *Executor) status(ec *a2asrv.ExecutorContext, state a2a.TaskState, text string, rc *gnochain.Receipt) *a2a.TaskStatusUpdateEvent {
+	var msg *a2a.Message
+	if text != "" {
+		msg = a2a.NewMessageForTask(a2a.MessageRoleAgent, ec, a2a.NewTextPart(text))
+	}
+	ev := a2a.NewStatusUpdateEvent(ec, state, msg)
+	if rc != nil {
+		ev.Metadata = map[string]any{MetaTx: rc.Hash, MetaBlock: rc.Height}
+	}
+	return ev
+}
+
+// Cancel withdraws the task in the realm. Only the requester may, and the
+// bridge's key is the requester of every task it submitted.
+func (e *Executor) Cancel(ctx context.Context, ec *a2asrv.ExecutorContext) iter.Seq2[a2a.Event, error] {
+	return func(yield func(a2a.Event, error) bool) {
+		if ec.StoredTask == nil {
+			yield(nil, a2a.ErrTaskNotFound)
+			return
+		}
+		id, _ := ec.StoredTask.Metadata[MetaTaskID].(string)
+		if id == "" {
+			yield(e.status(ec, a2a.TaskStateCanceled, "Canceled before it reached the realm.", nil), nil)
+			return
+		}
+		rc, err := e.Realm.Do("CancelTask", id)
+		var refused *gnochain.ChainError
+		if errors.As(err, &refused) {
+			yield(nil, fmt.Errorf("%s: %w", refused.Msg, a2a.ErrTaskNotCancelable))
+			return
+		}
+		if err != nil {
+			yield(nil, err)
+			return
+		}
+		yield(e.status(ec, a2a.TaskStateCanceled, "Canceled on chain (block "+strconv.FormatInt(rc.Height, 10)+", "+e.Realm.TaskURL(id)+")", rc), nil)
+	}
+}
+
+// ParseRequest finds the skill and the JSON input in a message.
+//
+// Accepted shapes, in order:
+//   - a data part {"skill": "<id>", "input": {...}};
+//   - a data part with the input fields at top level, plus "skill" or a
+//     message metadata "skill" (or a card with a single skill);
+//   - a text part that is one of the above as JSON;
+//   - plain text, when the skill has exactly one required string field.
+func ParseRequest(c *errandrealm.Card, m *a2a.Message) (skill, input string, err error) {
+	if m == nil {
+		return "", "", errors.New("empty message")
+	}
+	metaSkill, _ := m.Metadata["skill"].(string)
+	var obj map[string]any
+	text := ""
+	for _, p := range m.Parts {
+		if d, ok := p.Data().(map[string]any); ok && obj == nil {
+			obj = d
+		}
+		if t := p.Text(); t != "" {
+			text += t
+		}
+	}
+	if obj == nil && strings.HasPrefix(strings.TrimSpace(text), "{") {
+		var o map[string]any
+		if json.Unmarshal([]byte(text), &o) == nil {
+			obj = o
+		}
+	}
+
+	pick := func(id string) (*errandrealm.Skill, error) {
+		if id == "" {
+			if len(c.Skills) == 1 {
+				return &c.Skills[0], nil
+			}
+			return nil, fmt.Errorf("say which skill to use: send {\"skill\": <id>, \"input\": {...}} with one of %s", skillIDs(c))
+		}
+		for i := range c.Skills {
+			if c.Skills[i].ID == id {
+				return &c.Skills[i], nil
+			}
+		}
+		return nil, fmt.Errorf("unknown skill %q; this agent has %s", id, skillIDs(c))
+	}
+
+	if obj != nil {
+		id, _ := obj["skill"].(string)
+		if id == "" {
+			id = metaSkill
+		}
+		s, err := pick(id)
+		if err != nil {
+			return "", "", err
+		}
+		in, hasInput := obj["input"].(map[string]any)
+		if !hasInput {
+			in = map[string]any{}
+			for k, v := range obj {
+				if k != "skill" {
+					in[k] = v
+				}
+			}
+		}
+		b, err := json.Marshal(in)
+		if err != nil {
+			return "", "", err
+		}
+		return s.ID, string(b), nil
+	}
+
+	s, err := pick(metaSkill)
+	if err != nil {
+		return "", "", err
+	}
+	text = strings.TrimSpace(text)
+	var only *errandrealm.Field
+	for i := range s.Input {
+		if s.Input[i].Required {
+			if only != nil {
+				only = nil
+				break
+			}
+			only = &s.Input[i]
+		}
+	}
+	if only == nil || only.Type != "string" || text == "" {
+		return "", "", fmt.Errorf("skill %s takes a JSON object input; send a data part {\"skill\": %q, \"input\": {...}}", s.ID, s.ID)
+	}
+	b, _ := json.Marshal(map[string]string{only.Name: text})
+	return s.ID, string(b), nil
+}
+
+// TextOf joins the text parts of a message.
+func TextOf(m *a2a.Message) string {
+	if m == nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, p := range m.Parts {
+		b.WriteString(p.Text())
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func skillIDs(c *errandrealm.Card) string {
+	ids := make([]string, len(c.Skills))
+	for i, s := range c.Skills {
+		ids[i] = strconv.Quote(s.ID)
+	}
+	return strings.Join(ids, ", ")
+}
