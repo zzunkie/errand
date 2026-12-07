@@ -66,19 +66,9 @@ func (s *site) status(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	used, err := s.wk.used(ctx, false)
 	queued, age := s.wk.queuedAge(ctx)
-	// The page polls this every minute, so an open page also starts a sweep
-	// when a trigger was missed, and every few minutes to close unanswered
-	// questions, in case the scheduled sweep runs late.
-	s.mu.Lock()
-	since := time.Since(s.lastKick)
-	kick := since > 5*time.Minute || (queued > 0 && age > 30*time.Second && since > 30*time.Second)
-	if kick {
-		s.lastKick = time.Now()
-	}
-	s.mu.Unlock()
-	if kick {
-		s.trigger("")
-	}
+	// The page polls this every minute: a task left in the queue means a
+	// trigger was missed.
+	s.sweepSoon(queued > 0 && age > 30*time.Second)
 	out := map[string]any{
 		"worker":              "on",
 		"dailyLimit":          s.wk.cap,
@@ -92,6 +82,23 @@ func (s *site) status(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(out)
 }
 
+// sweepSoon starts a sweep when none has started from this instance for five
+// minutes, or sooner when urgent. Requests to Realm Reader call it, so tasks
+// a trigger missed and questions left unanswered are handled while anyone
+// uses the agent, whether or not the scheduled sweep has run.
+func (s *site) sweepSoon(urgent bool) {
+	s.mu.Lock()
+	since := time.Since(s.lastKick)
+	kick := since > 5*time.Minute || (urgent && since > 30*time.Second)
+	if kick {
+		s.lastKick = time.Now()
+	}
+	s.mu.Unlock()
+	if kick {
+		s.trigger("")
+	}
+}
+
 var taskIDField = regexp.MustCompile(`"errand\.taskId"\s*:\s*"?(\d+)`)
 
 // hooks wraps Realm Reader's A2A handler: it refuses new tasks over the
@@ -102,6 +109,7 @@ func (s *site) hooks(next http.Handler) http.Handler {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.sweepSoon(false)
 		if r.Method != http.MethodPost {
 			next.ServeHTTP(w, r)
 			return
