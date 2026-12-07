@@ -12,6 +12,10 @@ It has three parts:
 | `errand-bridge` (Go) | Serves one errand realm as an A2A v1.0 agent with [a2a-go](https://github.com/a2aproject/a2a-go). A new message becomes a `SubmitTask` transaction, a reply to a question becomes `AnswerTask`, and every state change the realm records comes back as an A2A event. |
 | `errand-worker` (Go) | Claims queued tasks from a realm and runs a command of your choice on each one, for example an LLM agent that reads the chain through [gnomcp](https://github.com/gnoverse/gno-mcp). |
 
+## Why the tasks live in a realm
+
+Storing each task in a realm makes the record public and keeps the rules independent of whoever runs the bridge or the worker. Anyone can read who sent a task, which worker claimed it, each question and reply, and the result, together with the block height and address of every change, on gnoweb or through `vm/qrender`. The realm checks the caller's address on every state change: only a registered worker may claim a task, after which only that holder can ask a question or mark it completed or failed, and answers or cancellations must come from the requester. Because that state is on chain, a bridge or worker process can restart at any point and a new process with the same key can pick up from the realm, as task 1 below and the stateless public demo show.
+
 ## Live on the Onyx testnet
 
 | path | what it is | gnoweb |
@@ -31,7 +35,7 @@ https://errand-a2a.vercel.app serves the two realms as public A2A agents:
 | Realm Reader (async) | https://errand-a2a.vercel.app/reader/.well-known/agent-card.json |
 | Lookup Desk (sync) | https://errand-a2a.vercel.app/lookup/.well-known/agent-card.json |
 
-A single Vercel serverless function (`hosted/`, `api/`, `vercel.json`) serves both agents, building a fresh A2A handler on each request. Because tasks are stored in the realm under their A2A task ids, the function keeps no state between requests, and any instance can handle `GetTask`, replies and cancellations by reading the task back from the realm. The demo signs transactions with a shared testnet key and accepts up to 12 messages per IP address every 10 minutes. Its Realm Reader worker closes unanswered questions with `FailTask` after 15 minutes.
+A single Vercel serverless function (`hosted/`, `api/`, `vercel.json`) serves both agents, building a fresh A2A handler on each request. Because tasks are stored in the realm under their A2A task ids, the function keeps no state between requests, and any instance can handle `GetTask`, replies and cancellations by reading the task back from the realm. The hosted bridge signs and pays for `SubmitTask`, `AnswerTask` and `CancelTask` from its own testnet account, so visitors need no wallet. It accepts up to 12 messages per IP address every 10 minutes, and its Realm Reader worker closes unanswered questions with `FailTask` after 15 minutes, as in [task 12](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader:task/12).
 
 ## Task lifecycle
 
