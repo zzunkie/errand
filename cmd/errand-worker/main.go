@@ -30,6 +30,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/zzunkie/errand/internal/errandrealm"
@@ -145,6 +146,11 @@ func (w *worker) run(ctx context.Context, id, question, reply string) {
 	defer cancel()
 	cmd := exec.CommandContext(rctx, "sh", "-c", w.command)
 	cmd.Stdin = strings.NewReader(in.Input)
+	// Run the program in its own process group so that stopping it also
+	// stops whatever it started (sh -c, then the agent CLI and its tools).
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 2 * time.Second
 	cmd.Env = append(os.Environ(),
 		"ERRAND_TASK_ID="+id,
 		"ERRAND_SKILL="+in.Skill,
@@ -157,7 +163,35 @@ func (w *worker) run(ctx context.Context, id, question, reply string) {
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	start := time.Now()
+	// Stop the program if the task leaves the worker's hands meanwhile
+	// (the requester canceled it).
+	gone := make(chan string, 1)
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		t := time.NewTicker(5 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+			}
+			st, ok, err := w.r.Status(id)
+			if err == nil && ok && (st.State != "working" || st.Worker != w.me) {
+				gone <- st.State
+				cancel()
+				return
+			}
+		}
+	}()
 	err = cmd.Run()
+	select {
+	case state := <-gone:
+		log.Printf("task %s: %s while the program ran; stopped it after %.1fs", id, state, time.Since(start).Seconds())
+		return
+	default:
+	}
 	code := 0
 	var exitErr *exec.ExitError
 	switch {
