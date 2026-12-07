@@ -2,16 +2,16 @@
 
 URI: `https://github.com/zzunkie/errand/blob/main/docs/typed-skills.md`
 
-A2A skills describe their input with media types (`inputModes`) and free-text examples. An errand realm knows more than that: each skill declares typed input fields, and the realm checks every submitted input against them on chain. This extension publishes those fields in the agent card as JSON Schema, so a client or an LLM can build a valid input before it sends a message.
+Standard A2A skills describe their input only with media types (`inputModes`) and free-text examples. In an errand realm each skill also declares typed input fields, and the realm checks every submitted input against them on chain. This extension publishes those fields in the agent card as JSON Schema, so a client or an LLM can build a valid input before it sends a message.
 
-## Where it appears
+## Location in the agent card
 
 In `capabilities.extensions` of the agent card:
 
 ```json
 {
   "uri": "https://github.com/zzunkie/errand/blob/main/docs/typed-skills.md",
-  "description": "Each skill takes a JSON object input. ...",
+  "description": "Each skill takes a JSON object input. Send a data part {\"skill\": <id>, \"input\": {...}}. The realm checks the input on chain against this schema before it stores the task.",
   "params": {
     "realm": "gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader",
     "modes": { "brief": "async" },
@@ -33,7 +33,7 @@ In `capabilities.extensions` of the agent card:
 
 | param | meaning |
 |---|---|
-| `realm` | the gno.land package path that stores the tasks |
+| `realm` | the path of the realm that stores the tasks, e.g. `gno.land/r/.../reader` |
 | `modes` | per skill: `sync` (answered in the submitting transaction) or `async` (a worker takes it from the queue) |
 | `schemas` | per skill: a JSON Schema object for the input |
 
@@ -58,6 +58,6 @@ Send a data part (A2A v1.0 JSON shown) with the skill id and the input object:
 
 The bridge also accepts the input fields at the top level of the data part with `skill` beside them, the same JSON in a text part, and `skill` in the message metadata. When the agent has one skill and it has a single required string field, a plain text message fills that field.
 
-## What the schema does not cover
+## On-chain checks and simulation
 
-The schema in the card is a convenience for clients. The realm's checks are what count: the bridge simulates `SubmitTask` before broadcasting it, and if the realm refuses the input, the A2A task ends in `TASK_STATE_REJECTED` with the realm's message, for example `errand: input field words must be between 50 and 400`. Nothing is stored on chain in that case.
+The realm applies the same rules on chain, plus checks JSON Schema cannot express, such as the bech32 checksum of an address. The bridge simulates `SubmitTask` before broadcasting it. If the realm refuses the input, the A2A task ends in `TASK_STATE_REJECTED` with the realm's message, for example `errand: input field words must be between 50 and 400`, and no transaction is broadcast.

@@ -40,7 +40,7 @@ func AgentCard(c *errandrealm.Card, r *errandrealm.Realm, invokeURL string, bear
 	}
 	card := &a2a.AgentCard{
 		Name:        c.Name,
-		Description: c.Description + " Runs on gno.land: tasks, inputs and results are recorded in the realm " + r.Path + ".",
+		Description: c.Description + " Runs on Gno.land: tasks, inputs and results are recorded in the realm " + r.Path + ".",
 		Version:     c.Version,
 		SupportedInterfaces: []*a2a.AgentInterface{
 			a2a.NewAgentInterface(invokeURL, a2a.TransportProtocolJSONRPC),
