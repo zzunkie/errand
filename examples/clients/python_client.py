@@ -5,7 +5,7 @@
 
     python python_client.py http://127.0.0.1:8090 \
         '{"skill": "brief", "input": {"path": "gno.land/r/gnoland/wugnot"}}'
-    python python_client.py http://127.0.0.1:8090 'the second one' --reply-to <task-id>
+    python python_client.py http://127.0.0.1:8090 'the second one' --reply-to <task-id|last>
     python python_client.py http://127.0.0.1:8090 '...' --cancel-after 10
 
 The SDK knows nothing about gno.land. It reads the agent card, sends a
@@ -31,6 +31,9 @@ from a2a.types import (
 from google.protobuf.json_format import MessageToDict
 
 
+LAST_TASK = os.environ.get('ERRAND_TASK_FILE') or os.path.expanduser('~/.cache/errand/last-task')
+
+
 def state(s: int) -> str:
     return TaskState.Name(s).removeprefix('TASK_STATE_')
 
@@ -41,6 +44,9 @@ async def main(args: argparse.Namespace) -> None:
     async with httpx.AsyncClient(headers=headers, timeout=None) as http:
         client = await create_client(args.agent, client_config=ClientConfig(httpx_client=http))
 
+        if args.reply_to == 'last':
+            with open(LAST_TASK) as f:
+                args.reply_to = f.read().strip()
         if args.reply_to:
             task = await client.get_task(GetTaskRequest(id=args.reply_to))
             msg = new_text_message(args.message, role=Role.ROLE_USER,
@@ -59,6 +65,9 @@ async def main(args: argparse.Namespace) -> None:
             kind = event.WhichOneof('payload')
             if kind == 'task':
                 task_id = event.task.id
+                os.makedirs(os.path.dirname(LAST_TASK), exist_ok=True)
+                with open(LAST_TASK, 'w') as f:  # so that --reply-to last finds it
+                    f.write(task_id)
                 meta = MessageToDict(event.task.metadata)
                 print(at, 'task', task_id, state(event.task.status.state))
                 if 'errand.page' in meta:
@@ -80,6 +89,6 @@ if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('agent', help='base URL of the agent')
     p.add_argument('message', help='JSON object (sent as a data part) or text')
-    p.add_argument('--reply-to', metavar='TASK_ID', help='answer a task that is waiting for input')
+    p.add_argument('--reply-to', metavar='TASK_ID', help="answer a task that is waiting for input; 'last' is the last task sent")
     p.add_argument('--cancel-after', type=float, metavar='SECONDS', help='cancel the task after this long')
     asyncio.run(main(p.parse_args()))
