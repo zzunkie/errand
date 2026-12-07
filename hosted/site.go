@@ -66,18 +66,18 @@ func (s *site) status(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	used, err := s.wk.used(ctx, false)
 	queued, age := s.wk.queuedAge(ctx)
-	if queued > 0 && age > 30*time.Second {
-		// A trigger was missed and the schedule has not run yet: the page
-		// polls this every minute, so a waiting visitor starts a sweep.
-		s.mu.Lock()
-		kick := time.Since(s.lastKick) > 30*time.Second
-		if kick {
-			s.lastKick = time.Now()
-		}
-		s.mu.Unlock()
-		if kick {
-			s.trigger("")
-		}
+	// The page polls this every minute, so an open page also starts a sweep
+	// when a trigger was missed, and every few minutes to close unanswered
+	// questions, in case the scheduled sweep runs late.
+	s.mu.Lock()
+	since := time.Since(s.lastKick)
+	kick := since > 5*time.Minute || (queued > 0 && age > 30*time.Second && since > 30*time.Second)
+	if kick {
+		s.lastKick = time.Now()
+	}
+	s.mu.Unlock()
+	if kick {
+		s.trigger("")
 	}
 	out := map[string]any{
 		"worker":              "on",
