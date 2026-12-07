@@ -28,6 +28,9 @@ type site struct {
 	wk         *worker
 	reader     *errandrealm.Realm // as the bridge sees it
 	bridgeAddr string
+
+	mu       sync.Mutex
+	lastKick time.Time
 }
 
 // work runs the worker: on one task (?id=) or a sweep of the realm.
@@ -63,6 +66,19 @@ func (s *site) status(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	used, err := s.wk.used(ctx, false)
 	queued, age := s.wk.queuedAge(ctx)
+	if queued > 0 && age > 30*time.Second {
+		// A trigger was missed and the schedule has not run yet: the page
+		// polls this every minute, so a waiting visitor starts a sweep.
+		s.mu.Lock()
+		kick := time.Since(s.lastKick) > 30*time.Second
+		if kick {
+			s.lastKick = time.Now()
+		}
+		s.mu.Unlock()
+		if kick {
+			s.trigger("")
+		}
+	}
 	out := map[string]any{
 		"worker":              "on",
 		"dailyLimit":          s.wk.cap,
@@ -146,16 +162,21 @@ func (s *site) hooks(next http.Handler) http.Handler {
 	})
 }
 
-// trigger starts the worker on a task in a separate function invocation. It
-// returns as soon as the request is on the wire: the invocation runs to its
-// end whether or not anyone waits for its response.
+// trigger starts the worker on a task, or on a sweep when id is empty, in a
+// separate function invocation. It returns as soon as the request is on the
+// wire: the invocation runs to its end whether or not anyone waits for its
+// response.
 func (s *site) trigger(id string) {
+	target := s.base + "/work"
+	if id != "" {
+		target += "?id=" + url.QueryEscape(id)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	var once sync.Once
 	wrote := make(chan struct{})
 	trace := &httptrace.ClientTrace{WroteRequest: func(httptrace.WroteRequestInfo) { once.Do(func() { close(wrote) }) }}
 	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), http.MethodPost,
-		s.base+"/work?id="+url.QueryEscape(id), strings.NewReader(""))
+		target, strings.NewReader(""))
 	if err != nil {
 		cancel()
 		return

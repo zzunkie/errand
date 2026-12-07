@@ -10,7 +10,7 @@ It has three parts:
 |---|---|
 | `p/.../errand/v1` (Gno package) | Task store with the A2A task lifecycle, typed skill inputs checked on chain, per-requester limits, events, and gnoweb pages. A realm wraps it in about 60 lines plus its card. |
 | `errand-bridge` (Go) | Serves one errand realm as an A2A v1.0 agent with [a2a-go](https://github.com/a2aproject/a2a-go). A new message becomes a `SubmitTask` transaction, a reply to a question becomes `AnswerTask`, and every state change the realm records comes back as an A2A event. |
-| `errand-worker` (Go) | Claims queued tasks from a realm and runs a command of your choice on each one, for example an LLM agent that reads the chain through [gnomcp](https://github.com/gnoverse/gno-mcp). |
+| `errand-worker` (Go) | Claims queued tasks from a realm and runs any command on each one, such as `errand-brief` (reads the package source and `Render` output over RPC and passes them to Gemini) or an agent using [gnomcp](https://github.com/gnoverse/gno-mcp). |
 
 ## Why the tasks live in a realm
 
@@ -35,7 +35,9 @@ https://errand-a2a.vercel.app serves the two realms as public A2A agents:
 | Realm Reader (async) | https://errand-a2a.vercel.app/reader/.well-known/agent-card.json |
 | Lookup Desk (sync) | https://errand-a2a.vercel.app/lookup/.well-known/agent-card.json |
 
-A single Vercel serverless function (`hosted/`, `api/`, `vercel.json`) serves both agents, building a fresh A2A handler on each request. Because tasks are stored in the realm under their A2A task ids, the function keeps no state between requests, and any instance can handle `GetTask`, replies and cancellations by reading the task back from the realm. The hosted bridge signs and pays for `SubmitTask`, `AnswerTask` and `CancelTask` from its own testnet account, so visitors need no wallet. It accepts up to 12 messages per IP address every 10 minutes, and its Realm Reader worker closes unanswered questions with `FailTask` after 15 minutes, as in [task 12](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader:task/12).
+A single Vercel serverless function (`hosted/`, `api/`, `vercel.json`) serves both agents, building a fresh A2A handler on each request. Because the realm stores each task under its A2A task id, the function keeps no state between requests, and any instance can serve `GetTask`, replies and cancellations from chain state. The hosted bridge signs and pays gas for `SubmitTask`, `AnswerTask` and `CancelTask` with its own testnet account, so visitors need no wallet.
+
+Realm Reader's worker runs in the same function with its own testnet key, registered with `AddWorker`. After recording a new task or reply, the bridge starts the worker in a separate invocation. A [GitHub Actions schedule](.github/workflows/sweep.yml) also calls `POST /work` every five minutes to pick up missed tasks and fail tasks whose questions go unanswered for 15 minutes. The worker keeps no local state and reads task ownership and the block time of each question from the realm. It reads the package files (`vm/qfile`) and `Render` output from the Onyx testnet, then mainnet if needed, and sends them to `gemini-3.5-flash-lite` (with automatic model fallback) to write the brief. The public demo allows 100 Realm Reader tasks per 24 hours, counted on chain and reported with the queue at `/reader/status`.
 
 ## Task lifecycle
 
@@ -46,7 +48,7 @@ A2A client ──SendMessage──▶ errand-bridge ──SubmitTask──▶ re
                                                                   ▼
                               errand-worker ──ClaimTask / AskTask / CompleteTask
                                     │
-                                    └─ runs your program (e.g. Claude Code + gnomcp)
+                                    └─ runs your program (e.g. errand-brief, or Claude Code + gnomcp)
 ```
 
 A sync skill ends in the transaction that submits it: the realm computes the answer itself and calls `Settle`. An async skill waits in the queue until a registered worker claims it.
@@ -101,12 +103,13 @@ python examples/clients/python_client.py http://127.0.0.1:8090 'gno.land/r/gnola
 # The realm owner registers the worker once:
 gnokey maketx call -pkgpath gno.land/r/<you>/<realm> -func AddWorker -args <worker address> ...
 
-errand-worker -realm gno.land/r/<you>/<realm> -key worker -exec ./examples/workers/brief.sh
+errand-worker -realm gno.land/r/<you>/<realm> -key worker \
+  -exec 'errand-brief -key-file ~/.gemini-key'
 ```
 
 `errand-worker` claims each queued task, passes the input JSON to the command on stdin, and maps the exit code to a transaction: 0 calls `CompleteTask` with stdout as the result, 3 calls `AskTask` with stdout as the question, and any other code calls `FailTask`. After the requester answers, the command runs again with `ERRAND_QUESTION` and `ERRAND_REPLY` in its environment. If the requester cancels during a run, the worker stops the command, and after a restart the worker reads `HeldIDs` to resume the tasks it held. If a question goes unanswered for longer than `-answer-timeout` (30 minutes by default), the worker calls `FailTask`.
 
-[examples/workers/brief.sh](examples/workers/brief.sh) is the worker behind Realm Reader. It runs Claude Code with gnomcp's chain reading tools (`gno_read`, `gno_render`, `gno_eval`, `gno_packages`, `gno_account`, `gno_status`) and turns off its shell and file tools.
+[cmd/errand-brief](cmd/errand-brief/main.go) runs Realm Reader's `brief` skill with the same Go code as the public demo. It checks the path with `vm/qfile` on the Onyx testnet and then mainnet. If the path is on neither network, the Go code asks which package was meant and lists close paths, without calling the model. Otherwise it passes the source files and `Render` output to Gemini ([AI Studio](https://aistudio.google.com/apikey) API key). [examples/workers/brief.sh](examples/workers/brief.sh) runs the same skill locally with Claude Code and gnomcp's chain-reading tools (`gno_read`, `gno_render`, `gno_eval`, `gno_packages`, `gno_account`, `gno_status`).
 
 ## Writing an errand realm
 
@@ -180,13 +183,14 @@ Measured on 2026-12-07 with the commands above; block time was about 3.8 seconds
 | `CompleteTask` with a 1 KB result | 11.2M to 11.9M | 0.015 to 0.016 GNOT |
 | `CancelTask` | 11.2M | 0.015 GNOT |
 
-A sync task returned its result to the A2A client in 1.6 to 3.8 seconds. An async `brief` task took about 25 seconds end to end, of which the worker command ran 11 to 14 seconds. An invalid input (wrong type, unknown skill) is rejected in under a second and nothing is broadcast, because the bridge simulates each call first.
+A sync task returned its result to the A2A client in 1.6 to 3.8 seconds. On the public demo, a `brief` task for an existing path completed 14 to 15 seconds after the client sent it, including 3 to 5 seconds to broadcast `SubmitTask`. When the path did not exist, the question arrived about 10 seconds after sending, and the brief returned 7 to 8 seconds after sending the reply (about 4 seconds after `AnswerTask` was recorded). Invalid inputs (wrong type or unknown skill) fail in under a second without broadcasting a transaction, because the bridge simulates each call first.
 
 ## Network, keys and limits
 
 - The bridge listens on 127.0.0.1 by default and requires a bearer token generated at each start. Pass `-public-url`, `-auth none` and `-limit` to run a rate-limited public bridge.
 - The bridge signs with the requester key and the worker with the worker key. Each reads its key once from the gnokey keybase.
 - The package enforces 4 KB per input, 8 KB per result, 1 KB per question or note, and 10 open async tasks per requester.
+- Environment variables for the hosted function (testnet keys and the `POST /work` secret) are listed in [hosted/hosted.go](hosted/hosted.go) and [hosted/worker.go](hosted/worker.go).
 
 ## Repository layout
 
