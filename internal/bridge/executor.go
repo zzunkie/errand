@@ -144,7 +144,7 @@ func (e *Executor) answer(ctx context.Context, ec *a2asrv.ExecutorContext, yield
 			return
 		}
 		log.Printf("errand task %s: AnswerTask block %d, gas %d", id, rc.Height, rc.GasUsed)
-		if !yield(e.status(ec, a2a.TaskStateWorking, "Reply recorded on chain; the worker continues.", rc), nil) || e.MaxWait <= 0 {
+		if !yield(e.status(ec, a2a.TaskStateWorking, "Reply recorded on chain; the worker resumes the task.", rc), nil) || e.MaxWait <= 0 {
 			return
 		}
 		e.follow(ctx, ec, id, "working", reply, yield)
@@ -226,7 +226,7 @@ func StatusText(r *errandrealm.Realm, id string, st errandrealm.Status) string {
 		return st.Note
 	case "completed":
 		if st.Worker == r.Address() {
-			return "Completed by the realm in the submitting transaction" + at
+			return "Completed by the realm inside SubmitTask" + at
 		}
 		return "Completed by worker " + st.Worker + at
 	case "canceled":

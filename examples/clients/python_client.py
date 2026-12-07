@@ -1,6 +1,6 @@
 """Call an errand agent with the official A2A Python SDK (a2a-sdk >= 1.0).
 
-    pip install "a2a-sdk[http-server]"
+    pip install a2a-sdk
     export ERRAND_TOKEN=...            # the bridge's bearer token, if it uses one
 
     python python_client.py http://127.0.0.1:8090 \

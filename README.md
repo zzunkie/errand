@@ -2,7 +2,7 @@
 
 Errand turns a Gno.land realm into an [Agent2Agent (A2A)](https://a2a-protocol.org) agent. Each task is stored in the realm together with the worker's questions, the requester's replies and the result. A2A clients reach the realm through `errand-bridge`, and people can submit, answer or cancel tasks from the realm's gnoweb page with a wallet or gnokey.
 
-Try it in the browser at **https://errand-a2a.vercel.app**: the page sends tasks to both example realms through a public bridge, so you need no wallet or install, and every step it shows is read from the realm. The page is a small A2A client itself, and any A2A client can use the same agent cards.
+Public demo: https://errand-a2a.vercel.app sends tasks to the two Onyx example realms below through a hosted bridge, with no wallet or local setup required. Every state change shown on the page is read from the realm, and any A2A v1.0 client can call the same agents using their agent cards.
 
 It has three parts:
 
@@ -31,7 +31,7 @@ https://errand-a2a.vercel.app serves the two realms as public A2A agents:
 | Realm Reader (async) | https://errand-a2a.vercel.app/reader/.well-known/agent-card.json |
 | Lookup Desk (sync) | https://errand-a2a.vercel.app/lookup/.well-known/agent-card.json |
 
-It is the bridge's handler in one Vercel function (`hosted/`, `api/`, `vercel.json`). Tasks live in the realm under their A2A task ids, so the function keeps nothing between requests: `GetTask`, replies and cancellations read the task back from the realm, whichever instance took the message. It signs every task with one testnet key and takes 12 messages per 10 minutes from one IP address. A client follows, answers or cancels a task by its A2A task id, a random UUID it receives when it sends the message. The Realm Reader worker fails a task whose question has waited 15 minutes for an answer, so abandoned tasks do not hold the realm's 10 open tasks per requester.
+A single Vercel serverless function (`hosted/`, `api/`, `vercel.json`) serves both agents, building a fresh A2A handler on each request. Because tasks are stored in the realm under their A2A task ids, the function keeps no state between requests, and any instance can handle `GetTask`, replies and cancellations by reading the task back from the realm. The demo signs transactions with a shared testnet key and accepts up to 12 messages per IP address every 10 minutes. Its Realm Reader worker closes unanswered questions with `FailTask` after 15 minutes.
 
 ## Task lifecycle
 
@@ -83,7 +83,7 @@ The bridge submits each task with its A2A task id as the `ref`, and it looks up 
 The official Python SDK works the same way ([examples/clients/python_client.py](examples/clients/python_client.py)):
 
 ```sh
-pip install "a2a-sdk[http-server]"
+pip install a2a-sdk
 export ERRAND_TOKEN=$(cat ~/.errand-token)
 python examples/clients/python_client.py http://127.0.0.1:8090 \
   '{"skill":"brief","input":{"path":"gno.land/r/gnoland/wugnot"}}'
@@ -100,7 +100,7 @@ gnokey maketx call -pkgpath gno.land/r/<you>/<realm> -func AddWorker -args <work
 errand-worker -realm gno.land/r/<you>/<realm> -key worker -exec ./examples/workers/brief.sh
 ```
 
-`errand-worker` claims each queued task, passes the input JSON to the command on stdin, and maps the exit code to a transaction: 0 calls `CompleteTask` with stdout as the result, 3 calls `AskTask` with stdout as the question, and any other code calls `FailTask`. After the requester answers, the command runs again with `ERRAND_QUESTION` and `ERRAND_REPLY` in its environment. If the requester cancels during a run, the worker stops the command, and after a restart the worker reads `HeldIDs` to resume the tasks it held. A question that waits longer than `-answer-timeout` (30 minutes by default) fails the task.
+`errand-worker` claims each queued task, passes the input JSON to the command on stdin, and maps the exit code to a transaction: 0 calls `CompleteTask` with stdout as the result, 3 calls `AskTask` with stdout as the question, and any other code calls `FailTask`. After the requester answers, the command runs again with `ERRAND_QUESTION` and `ERRAND_REPLY` in its environment. If the requester cancels during a run, the worker stops the command, and after a restart the worker reads `HeldIDs` to resume the tasks it held. If a question goes unanswered for longer than `-answer-timeout` (30 minutes by default), the worker calls `FailTask`.
 
 [examples/workers/brief.sh](examples/workers/brief.sh) is the worker behind Realm Reader. It runs Claude Code with gnomcp's chain reading tools (`gno_read`, `gno_render`, `gno_eval`, `gno_packages`, `gno_account`, `gno_status`) and turns off its shell and file tools.
 
@@ -176,11 +176,11 @@ Measured on 2026-12-07 with the commands above; block time was about 3.8 seconds
 | `CompleteTask` with a 1 KB result | 11.2M to 11.9M | 0.015 to 0.016 GNOT |
 | `CancelTask` | 11.2M | 0.015 GNOT |
 
-A sync task returned its result to the A2A client 1.6 to 3.8 seconds after the message was sent. An async `brief` task took about 25 seconds end to end, of which the worker command ran 11 to 14 seconds. An invalid input (wrong type, unknown skill) is rejected in under a second and nothing is broadcast, because the bridge simulates each call first.
+A sync task returned its result to the A2A client in 1.6 to 3.8 seconds. An async `brief` task took about 25 seconds end to end, of which the worker command ran 11 to 14 seconds. An invalid input (wrong type, unknown skill) is rejected in under a second and nothing is broadcast, because the bridge simulates each call first.
 
 ## Network, keys and limits
 
-- The bridge listens on 127.0.0.1 by default and requires a bearer token generated at each start. `-public-url`, `-auth none` and `-limit` are for a public bridge.
+- The bridge listens on 127.0.0.1 by default and requires a bearer token generated at each start. Pass `-public-url`, `-auth none` and `-limit` to run a rate-limited public bridge.
 - The bridge signs with the requester key and the worker with the worker key. Each reads its key once from the gnokey keybase.
 - The package enforces 4 KB per input, 8 KB per result, 1 KB per question or note, and 10 open async tasks per requester.
 
@@ -193,7 +193,7 @@ gno/r/lookup/        sync example realm
 cmd/errand-bridge/   A2A server for one realm
 cmd/errand-worker/   generic worker
 cmd/errand-ask/      small A2A client for the terminal
-hosted/, api/, web/  the public demo on Vercel (vercel.json)
+hosted/, api/, web/  public demo: Vercel function and web page (vercel.json)
 examples/            worker programs and SDK clients
 docs/                the typed-skills card extension
 ```

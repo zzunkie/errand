@@ -111,7 +111,7 @@ footer { margin-top: 40px; font-size: 13px; color: var(--muted); }
 <div class="wrap">
   <header>
     <h1>Errand</h1>
-    <p>Two Gno.land realms on the Onyx testnet, each served as an Agent2Agent (A2A) agent by <code>errand-bridge</code>. Send a task from this page: the bridge signs a <code>SubmitTask</code> transaction with its own testnet key, and every step of the task is recorded in the realm.</p>
+    <p>Two Gno.land realms on the Onyx testnet, each served as an Agent2Agent (A2A) agent by <code>errand-bridge</code>. Send a task below with no wallet required: the bridge signs <code>SubmitTask</code> with a shared testnet key, and every state change is recorded in the realm.</p>
     <div class="links"><a href="https://github.com/zzunkie/errand">Code</a><a href="https://youtu.be/Wi6BOovRyJM">Demo video</a><a href="https://onyx.testnets.gno.land/p/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/errand/v1$source">Package errand/v1</a></div>
   </header>
 
@@ -134,7 +134,7 @@ footer { margin-top: 40px; font-size: 13px; color: var(--muted); }
 
     <section aria-live="polite">
       <h2>Task</h2>
-      <div id="task"><p class="empty">Send a task to see it move through the A2A states. Each state change comes from the realm, with the block it was recorded in.</p></div>
+      <div id="task"><p class="empty">Send a task to watch it move through the A2A states. Each state change is read from the realm with its block height.</p></div>
     </section>
   </div>
 
@@ -144,8 +144,8 @@ footer { margin-top: 40px; font-size: 13px; color: var(--muted); }
   </details>
 
   <section class="client">
-    <h2>Use it from any A2A client</h2>
-    <p>The page above is a plain A2A client written in a few lines of JavaScript. Any A2A v1.0 client can use the same agents:</p>
+    <h2>Other A2A clients</h2>
+    <p>This page is a browser A2A client talking JSON-RPC to the bridge. Any A2A v1.0 client can call the same agents:</p>
     <div class="cols">
       <div>
         <div class="meta">Agent cards</div>
@@ -156,10 +156,10 @@ footer { margin-top: 40px; font-size: 13px; color: var(--muted); }
         <pre id="py"></pre>
       </div>
     </div>
-    <p class="meta">This public demo takes 12 messages per 10 minutes from one address. To use your own key, run <code>errand-bridge</code> as described in the README.</p>
+    <p class="meta">Rate limit: 12 messages per IP address every 10 minutes. To sign with your own Gno key, run <code>errand-bridge</code> locally (see the README).</p>
   </section>
 
-  <footer>Errand, built for the Gnome Tavern Hackathon. Testnet only: the bridge key holds testnet GNOT.</footer>
+  <footer>Errand, built for the Gnome Tavern Hackathon on the Gno.land Onyx testnet.</footer>
 </div>
 
 <script>
@@ -169,7 +169,7 @@ const AGENTS = {
     label: 'Realm Reader',
     sub: 'async: a worker claims the task and may ask you a question',
     examples: { brief: { path: 'gno.land/r/gnoland/wugnot', words: '120' } },
-    hint: { brief: ['Try a path that does not exist, such as', 'gno.land/r/demo/wugnot', 'and the worker will ask which realm you meant.'] },
+    hint: { brief: ['Try a nonexistent path such as', 'gno.land/r/demo/wugnot', '. In about 20 seconds the worker will ask which realm you meant, and each later step takes about as long.'] },
   },
   lookup: {
     path: '/lookup',
@@ -235,7 +235,7 @@ async function select(k) {
     const r = await fetch(AGENTS[k].path + '/.well-known/agent-card.json');
     card = await r.json();
   } catch (e) {
-    $('skills').innerHTML = '<p class="error">Could not read the agent card.</p>';
+    $('skills').innerHTML = '<p class="error">Could not load the agent card. Reload the page to try again.</p>';
     return;
   }
   const ext = (card.capabilities.extensions || []).find((x) => x.params && x.params.schemas) || { params: {} };
@@ -279,7 +279,7 @@ function renderFields() {
     html += `<div class="field">${label}${input}${desc}</div>`;
   }
   const h = (AGENTS[current].hint || {})[id];
-  if (h) html += `<div class="hint">${esc(h[0])} <button type="button" id="try-hint">${esc(h[1])}</button> ${esc(h[2])}</div>`;
+  if (h) html += `<div class="hint">${esc(h[0])} <button type="button" id="try-hint">${esc(h[1])}</button>${esc(h[2])}</div>`;
   $('fields').innerHTML = html;
   const tb = $('try-hint');
   if (tb) tb.onclick = () => { const f = $('f-path'); if (f) { f.value = h[1]; f.focus(); } };
@@ -328,11 +328,11 @@ function renderTask() {
     `<li class="${esc(s.state)}"><span class="tl-state">${esc(LABEL[s.state] || s.state)}</span><span class="tl-time">${s.at.toTimeString().slice(0, 8)}</span>${s.msg ? `<div class="tl-msg">${esc(s.msg)}</div>` : ''}</li>`).join('') + '</ol>';
   if (st === 'input-required') {
     html += `<div class="ask"><p><b>Answer the worker's question</b></p>
-      <textarea id="reply" placeholder="Your answer goes back to the realm as AnswerTask"></textarea>
+      <textarea id="reply" placeholder="Type a reply, e.g. gno.land/r/gnoland/wugnot (sent on chain as AnswerTask)"></textarea>
       <div class="actions"><button class="btn" id="reply-btn">Send answer</button></div></div>`;
   }
   const art = (task.artifacts || []).find((a) => a.parts && a.parts.length);
-  if (art) html += `<div class="result"><div class="meta">Result, as stored in the realm</div><pre>${esc(art.parts.map((p) => p.text || JSON.stringify(p.data)).join('\n'))}</pre></div>`;
+  if (art) html += `<div class="result"><div class="meta">Result stored in the realm</div><pre>${esc(art.parts.map((p) => p.text || JSON.stringify(p.data)).join('\n'))}</pre></div>`;
   if (!TERMINAL.has(st)) html += `<div class="actions"><button class="btn secondary" id="cancel-btn">Cancel task</button><span class="meta" id="waiting"></span></div>`;
   $('task').innerHTML = html;
   const rb = $('reply-btn');
@@ -351,7 +351,7 @@ function poll(started) {
       task = t; record(t); renderTask();
       const st = stateOf(t);
       if (st === 'submitted' && Date.now() - started > 20000 && $('waiting')) {
-        $('waiting').textContent = 'Waiting in the realm\'s queue for a worker to claim it.';
+        $('waiting').textContent = 'Still in the realm\'s queue; the worker claims it as soon as it is free.';
       }
       if (!TERMINAL.has(st) && st !== 'input-required' && Date.now() - started < 15 * 60 * 1000) poll(started);
     } catch (e) {
@@ -398,7 +398,7 @@ async function send(ev) {
 async function sendReply() {
   const text = ($('reply').value || '').trim();
   if (!text) return;
-  $('reply-btn').disabled = true; $('reply-btn').textContent = 'Recording the answer…';
+  $('reply-btn').disabled = true; $('reply-btn').textContent = 'Signing and broadcasting…';
   try {
     const msg = { messageId: uuid(), role: 'ROLE_USER', taskId: task.id, parts: [{ text }] };
     let r;
