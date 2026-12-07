@@ -156,7 +156,7 @@ Measured on 2026-12-07 with the commands above; block time was about 3.8 seconds
 
 | step | gas used | fee paid |
 |---|---|---|
-| `SubmitTask`, sync skill answered in the same transaction | 16.7M to 18.0M | 0.022 to 0.024 GNOT |
+| `SubmitTask`, sync skill answered in the same transaction | 16.7M to 20.2M | 0.022 to 0.027 GNOT |
 | `SubmitTask`, async skill | 15.8M to 19.1M | 0.021 to 0.025 GNOT |
 | `ClaimTask` | 10.6M to 11.3M | 0.014 to 0.015 GNOT |
 | `AskTask` / `AnswerTask` | 10.0M to 10.6M / 9.5M to 10.2M | 0.013 to 0.014 GNOT |
