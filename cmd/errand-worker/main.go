@@ -43,7 +43,10 @@ const (
 	maxNote   = 1024 // errand.MaxNoteBytes
 )
 
-type waiting struct{ question string }
+type waiting struct {
+	question string
+	since    time.Time
+}
 
 func main() {
 	var (
@@ -58,6 +61,7 @@ func main() {
 		command = flag.String("exec", "", "program to run for each task, through sh -c")
 		poll    = flag.Duration("poll", 3*time.Second, "how often to look at the queue")
 		limit   = flag.Duration("timeout", 10*time.Minute, "time one run of the program may take")
+		answer  = flag.Duration("answer-timeout", 30*time.Minute, "how long a question waits for an answer before the worker fails the task (0: forever)")
 	)
 	flag.Parse()
 	log.SetFlags(log.Ltime)
@@ -82,7 +86,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	w := &worker{r: r, me: c.Address(), command: *command, limit: *limit, asked: map[string]waiting{}}
+	w := &worker{r: r, me: c.Address(), command: *command, limit: *limit, answerWait: *answer, asked: map[string]waiting{}}
 	w.resume(ctx)
 	tick := time.NewTicker(*poll)
 	defer tick.Stop()
@@ -101,7 +105,10 @@ type worker struct {
 	me      string
 	command string
 	limit   time.Duration
-	asked   map[string]waiting // tasks paused on a question, by id
+	// answerWait is how long a task may sit in input-required. A requester
+	// that never answers would otherwise keep one of its open-task slots.
+	answerWait time.Duration
+	asked      map[string]waiting // tasks paused on a question, by id
 }
 
 // resume picks up the tasks this worker held when it last stopped: it runs
@@ -124,7 +131,7 @@ func (w *worker) resume(ctx context.Context) {
 		}
 		switch st.State {
 		case "input-required":
-			w.asked[id] = waiting{question: q}
+			w.asked[id] = waiting{question: q, since: time.Now()}
 			log.Printf("task %s: still waiting for an answer", id)
 		case "working":
 			log.Printf("task %s: resuming", id)
@@ -150,6 +157,14 @@ func (w *worker) round(ctx context.Context, skill string) {
 		case st.State != "input-required":
 			delete(w.asked, id) // canceled or otherwise gone
 			log.Printf("task %s: %s while waiting for an answer", id, st.State)
+		case w.answerWait > 0 && time.Since(q.since) > w.answerWait:
+			reason := "no answer to the question within " + w.answerWait.String()
+			if rc, err := w.r.Do("FailTask", id, reason); err != nil {
+				log.Printf("task %s: fail after waiting: %v", id, err)
+			} else {
+				delete(w.asked, id)
+				log.Printf("task %s: FailTask at block %d: %s", id, rc.Height, reason)
+			}
 		}
 	}
 	ids, err := w.r.Queued(skill, 5)
@@ -247,7 +262,7 @@ func (w *worker) run(ctx context.Context, id, question, reply string) {
 		}
 	case exitAsk:
 		fn, text = "AskTask", clip(text, maxNote)
-		w.asked[id] = waiting{question: text}
+		w.asked[id] = waiting{question: text, since: time.Now()}
 	default:
 		fn = "FailTask"
 		if rctx.Err() == context.DeadlineExceeded {

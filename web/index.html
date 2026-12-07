@@ -223,6 +223,7 @@ function renderTabs() {
 }
 
 async function select(k) {
+  withdrawWaiting();
   current = k;
   stopPolling();
   task = null; steps = [];
@@ -359,8 +360,22 @@ function poll(started) {
   }, 1500);
 }
 
+// A task waiting for this page's answer is withdrawn when the page goes
+// away or sends another task, so it does not keep one of the demo key's
+// ten open-task slots in the realm.
+function withdrawWaiting() {
+  if (!task || stateOf(task) !== 'input-required') return;
+  const body = JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method: 'CancelTask', params: { id: task.id } });
+  fetch(AGENTS[current].path + '/invoke', {
+    method: 'POST', keepalive: true, body,
+    headers: { 'Content-Type': 'application/json', 'A2A-Version': '1.0' },
+  }).catch(() => {});
+}
+window.addEventListener('pagehide', withdrawWaiting);
+
 async function send(ev) {
   ev.preventDefault();
+  withdrawWaiting();
   $('form-error').hidden = true;
   const btn = $('send');
   btn.disabled = true; btn.textContent = 'Signing and broadcasting…';
