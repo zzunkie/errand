@@ -9,7 +9,9 @@
 //
 // Environment: ERRAND_KEY (errand-bridge -export-key output, a testnet key
 // with a little GNOT), ERRAND_PUBLIC_URL (e.g. https://errand-a2a.vercel.app),
-// ERRAND_READER and ERRAND_LOOKUP (realm paths).
+// ERRAND_READER and ERRAND_LOOKUP (realm paths). Realm Reader's worker runs
+// here too when ERRAND_WORKER_KEY (a key registered with AddWorker),
+// GEMINI_API_KEY and ERRAND_WORK_SECRET are set; see worker.go.
 package hosted
 
 import (
@@ -51,7 +53,15 @@ func setup() {
 	}
 	base := strings.TrimRight(env("ERRAND_PUBLIC_URL", "https://"+os.Getenv("VERCEL_PROJECT_PRODUCTION_URL")), "/")
 	gnoweb := env("ERRAND_GNOWEB", "https://onyx.testnets.gno.land")
+	wk, err := newWorker(os.Getenv("ERRAND_READER"), gnoweb)
+	if err != nil {
+		initErr = err
+		return
+	}
+	s := &site{base: base, secret: strings.TrimSpace(os.Getenv("ERRAND_WORK_SECRET")), wk: wk, bridgeAddr: c.Address()}
 	m := http.NewServeMux()
+	m.HandleFunc("/work", s.work)
+	m.HandleFunc("/reader/status", s.status)
 	for _, a := range []struct{ prefix, path string }{
 		{"/reader", os.Getenv("ERRAND_READER")},
 		{"/lookup", os.Getenv("ERRAND_LOOKUP")},
@@ -68,6 +78,10 @@ func setup() {
 		if err != nil {
 			initErr = err
 			return
+		}
+		if a.prefix == "/reader" {
+			s.reader = r
+			h = s.hooks(h)
 		}
 		m.Handle(a.prefix+"/", http.StripPrefix(a.prefix, h))
 		// a2a-go clients given an agent URL with a path fetch the card there

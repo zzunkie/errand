@@ -1,0 +1,23 @@
+# Runs the hosted Realm Reader worker's sweep every five minutes: it takes
+# tasks no trigger picked up, resumes answered ones, and fails questions left
+# unanswered for longer than ERRAND_ANSWER_TIMEOUT. See hosted/worker.go.
+name: Realm Reader sweep
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Sweep the public demo's Realm Reader
+        env:
+          ERRAND_WORK_SECRET: ${{ secrets.ERRAND_WORK_SECRET }}
+        run: |
+          curl -sS --fail-with-body --max-time 80 -X POST \
+            -H "X-Errand-Work: ${ERRAND_WORK_SECRET}" https://errand-a2a.vercel.app/work

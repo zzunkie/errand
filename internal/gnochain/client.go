@@ -279,6 +279,27 @@ func (c *Client) query(path string, data []byte) ([]byte, error) {
 	return res.Response.Data, nil
 }
 
+// Query runs an ABCI query such as vm/qfile or vm/qrender and returns its data.
+func (c *Client) Query(path string, data []byte) ([]byte, error) { return c.query(path, data) }
+
+// Latest returns the height and time of the newest block.
+func (c *Client) Latest(ctx context.Context) (int64, time.Time, error) {
+	st, err := c.rpc.Status(ctx, nil)
+	if err != nil {
+		return 0, time.Time{}, fmt.Errorf("status: %w", err)
+	}
+	return st.SyncInfo.LatestBlockHeight, st.SyncInfo.LatestBlockTime, nil
+}
+
+// BlockTime returns the time of the block at height.
+func (c *Client) BlockTime(ctx context.Context, height int64) (time.Time, error) {
+	b, err := c.rpc.Block(ctx, &height)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("block %d: %w", height, err)
+	}
+	return b.Block.Header.Time, nil
+}
+
 var panicLine = regexp.MustCompile(`(?m)^panic: (.+)$`)
 
 func panicMessage(log string, err error) string {

@@ -54,6 +54,7 @@ header .links a { margin-right: 16px; }
 @media (max-width: 860px) { .grid { grid-template-columns: 1fr; gap: 28px; } }
 h2 { font-size: 15px; text-transform: none; margin: 0 0 12px; color: var(--muted); font-weight: 600; }
 .agent-desc { margin: 0 0 18px; overflow-wrap: anywhere; }
+.note { margin: 0 0 18px; padding: 10px 12px; border-left: 3px solid var(--warn); background: var(--soft); font-size: 14px; }
 .skill { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; cursor: pointer; }
 .skill input { margin-top: 5px; }
 .skill .name { font-weight: 600; }
@@ -120,6 +121,7 @@ footer { margin-top: 40px; font-size: 13px; color: var(--muted); }
   <div class="grid">
     <section>
       <p class="agent-desc" id="agent-desc"></p>
+      <p class="note" id="worker-note" hidden></p>
       <h2>Skill</h2>
       <div id="skills"></div>
       <form id="form" autocomplete="off">
@@ -250,6 +252,30 @@ async function select(k) {
   for (const r of $('skills').querySelectorAll('input')) r.onchange = renderFields;
   renderFields();
   renderClient();
+  checkWorker();
+}
+
+// Realm Reader's worker runs in the same deployment; its status endpoint
+// says when it is off, behind, or out of today's tasks.
+let noteTimer = null;
+async function checkWorker() {
+  clearTimeout(noteTimer);
+  const el = $('worker-note');
+  if (current !== 'reader') { el.hidden = true; return; }
+  let st;
+  try { st = await (await fetch('/reader/status', { cache: 'no-store' })).json(); } catch (e) { return; }
+  if (current !== 'reader') return;
+  let msg = '';
+  if (st.worker === 'off') {
+    msg = "Realm Reader's worker is off right now. Tasks you send stay queued in the realm until it is back. Lookup Desk works as usual.";
+  } else if (st.usedLast24h != null && st.usedLast24h >= st.dailyLimit) {
+    msg = `This public demo has used its ${st.dailyLimit} Realm Reader tasks for the last 24 hours. Lookup Desk works as usual, and Realm Reader takes new tasks again as older ones pass 24 hours.`;
+  } else if (st.queued > 0 && st.oldestQueuedSeconds > 120) {
+    msg = `Realm Reader's worker has not picked up a task for ${Math.round(st.oldestQueuedSeconds / 60)} minutes. Queued tasks stay in the realm and are handled when it catches up.`;
+  }
+  el.textContent = msg;
+  el.hidden = !msg;
+  noteTimer = setTimeout(checkWorker, 60000);
 }
 
 function skillId() { const r = $('skills').querySelector('input:checked'); return r ? r.value : null; }
@@ -389,7 +415,7 @@ async function send(ev) {
     record(task); renderTask();
     if (!TERMINAL.has(stateOf(task))) poll(Date.now());
   } catch (e) {
-    $('form-error').textContent = e.message; $('form-error').hidden = false;
+    $('form-error').textContent = e.message; $('form-error').hidden = false; checkWorker();
   } finally {
     btn.disabled = false; btn.textContent = 'Send task';
   }
