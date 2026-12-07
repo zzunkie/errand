@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"log"
 	"strconv"
 	"strings"
 	"time"
@@ -66,6 +67,7 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 			yield(nil, fmt.Errorf("submit to %s: %w", e.Realm.Path, err))
 			return
 		}
+		log.Printf("a2a task %s -> errand task %s: SubmitTask block %d, gas %d, fee %d ugnot", ec.TaskID, id, rc.Height, rc.GasUsed, rc.FeeUgnot)
 		task.Metadata[MetaTaskID] = id
 		task.Metadata[MetaPage] = e.Realm.TaskURL(id)
 		task.Metadata[MetaTx] = rc.Hash
@@ -105,6 +107,7 @@ func (e *Executor) answer(ctx context.Context, ec *a2asrv.ExecutorContext, yield
 			yield(nil, err)
 			return
 		}
+		log.Printf("errand task %s: AnswerTask block %d, gas %d", id, rc.Height, rc.GasUsed)
 		if !yield(e.status(ec, a2a.TaskStateWorking, "Reply recorded on chain; the worker continues.", rc), nil) {
 			return
 		}
@@ -214,6 +217,7 @@ func (e *Executor) Cancel(ctx context.Context, ec *a2asrv.ExecutorContext) iter.
 			yield(nil, err)
 			return
 		}
+		log.Printf("errand task %s: CancelTask block %d, gas %d", id, rc.Height, rc.GasUsed)
 		yield(e.status(ec, a2a.TaskStateCanceled, "Canceled on chain (block "+strconv.FormatInt(rc.Height, 10)+", "+e.Realm.TaskURL(id)+")", rc), nil)
 	}
 }
