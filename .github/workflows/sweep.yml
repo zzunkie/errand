@@ -1,11 +1,12 @@
-# Runs the hosted Realm Reader worker's sweep every five minutes: it takes
+# Runs the hosted Realm Reader worker's sweep every five minutes (off the hour,
+# when GitHub's scheduler is busiest): it takes
 # tasks no trigger picked up, resumes answered ones, and fails questions left
 # unanswered for longer than ERRAND_ANSWER_TIMEOUT. See hosted/worker.go.
 name: Realm Reader sweep
 
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "3-58/5 * * * *"
   workflow_dispatch:
 
 permissions: {}
