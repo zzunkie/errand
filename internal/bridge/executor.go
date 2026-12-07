@@ -152,10 +152,10 @@ func terminalOrPaused(state string) bool {
 
 func (e *Executor) emit(ec *a2asrv.ExecutorContext, id string, st errandrealm.Status, yield func(a2a.Event, error) bool) bool {
 	page := e.Realm.TaskURL(id)
-	at := " (block " + strconv.FormatInt(st.Updated, 10) + ", " + page + ")"
+	at := " (block " + strconv.FormatInt(st.Updated, 10) + ")"
 	switch st.State {
 	case "submitted":
-		return yield(e.status(ec, a2a.TaskStateSubmitted, "Recorded on chain as task "+id+"; waiting for a worker"+at, nil), nil)
+		return yield(e.status(ec, a2a.TaskStateSubmitted, "Recorded on chain as task "+id+", waiting for a worker"+at, nil), nil)
 	case "working":
 		return yield(e.status(ec, a2a.TaskStateWorking, "Claimed by worker "+st.Worker+at, nil), nil)
 	case "input-required":
@@ -218,7 +218,7 @@ func (e *Executor) Cancel(ctx context.Context, ec *a2asrv.ExecutorContext) iter.
 			return
 		}
 		log.Printf("errand task %s: CancelTask block %d, gas %d", id, rc.Height, rc.GasUsed)
-		yield(e.status(ec, a2a.TaskStateCanceled, "Canceled on chain (block "+strconv.FormatInt(rc.Height, 10)+", "+e.Realm.TaskURL(id)+")", rc), nil)
+		yield(e.status(ec, a2a.TaskStateCanceled, "Canceled on chain (block "+strconv.FormatInt(rc.Height, 10)+")", rc), nil)
 	}
 }
 

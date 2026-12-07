@@ -71,8 +71,11 @@ The official Python SDK works the same way ([examples/clients/python_client.py](
 
 ```sh
 pip install "a2a-sdk[http-server]"
-ERRAND_TOKEN=$(cat ~/.errand-token) python examples/clients/python_client.py http://127.0.0.1:8090 \
+export ERRAND_TOKEN=$(cat ~/.errand-token)
+python examples/clients/python_client.py http://127.0.0.1:8090 \
   '{"skill":"brief","input":{"path":"gno.land/r/gnoland/wugnot"}}'
+# answer a question from the worker
+python examples/clients/python_client.py http://127.0.0.1:8090 'gno.land/r/gnoland/wugnot' --reply-to <task id>
 ```
 
 ### Run a worker

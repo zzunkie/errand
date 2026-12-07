@@ -60,6 +60,8 @@ func main() {
 		limit   = flag.Duration("timeout", 10*time.Minute, "time one run of the program may take")
 	)
 	flag.Parse()
+	log.SetFlags(log.Ltime)
+	log.SetPrefix("[worker] ")
 	if *realm == "" || *key == "" || *command == "" {
 		fmt.Fprintln(os.Stderr, "usage: errand-worker -realm <path> -key <name> -exec '<program>'")
 		os.Exit(2)

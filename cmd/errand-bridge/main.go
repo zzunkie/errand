@@ -49,6 +49,8 @@ func main() {
 		tokFile = flag.String("token-file", "", "write the bearer token to this file (mode 0600) instead of printing it")
 	)
 	flag.Parse()
+	log.SetFlags(log.Ltime)
+	log.SetPrefix("[bridge] ")
 	if *realm == "" || *key == "" {
 		fmt.Fprintln(os.Stderr, "usage: errand-bridge -realm <path> -key <gnokey name> [-password-file f]")
 		os.Exit(2)
