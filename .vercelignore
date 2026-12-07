@@ -1,0 +1,8 @@
+gno/
+docs/
+examples/
+cmd/
+*.md
+LICENSE
+.env*
+.vercel/

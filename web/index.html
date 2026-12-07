@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Errand demo</title>
+<meta name="description" content="Two Gno.land realms on the Onyx testnet, served as A2A agents by errand-bridge. Send a task from the browser and watch the realm record it.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='14' fill='%2311161c' stroke='%2346c37b' stroke-width='5'/%3E%3Ctext x='18' y='43' font-family='sans-serif' font-size='32' fill='%23e8edf2'%3Ee%3C/text%3E%3Cpath d='M38 40l6 6 10-13' stroke='%2346c37b' stroke-width='5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root {
+  --bg: #ffffff;
+  --fg: #16191d;
+  --muted: #5d6670;
+  --line: #e3e6ea;
+  --soft: #f4f6f8;
+  --accent: #1f8a55;
+  --accent-fg: #ffffff;
+  --warn: #9a5b00;
+  --bad: #b3261e;
+  --code-bg: #f4f6f8;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1216;
+    --fg: #e6eaee;
+    --muted: #98a2ad;
+    --line: #262c33;
+    --soft: #171b21;
+    --accent: #46c37b;
+    --accent-fg: #0f1216;
+    --warn: #e0a84a;
+    --bad: #f2867f;
+    --code-bg: #171b21;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.55 var(--sans); }
+a { color: var(--accent); }
+code, pre, .mono { font-family: var(--mono); font-size: 0.9em; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 32px 16px 64px; }
+header h1 { font-size: 30px; margin: 0 0 6px; letter-spacing: -0.01em; }
+header p { margin: 0; color: var(--muted); max-width: 760px; }
+header .links { margin-top: 10px; font-size: 14px; }
+header .links a { margin-right: 16px; }
+.tabs { display: flex; gap: 4px; margin: 28px 0 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.tab { appearance: none; border: 0; background: none; color: var(--muted); font: inherit; padding: 10px 14px; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; text-align: left; }
+.tab b { color: var(--fg); font-weight: 600; display: block; }
+.tab span { font-size: 13px; }
+.tab[aria-selected="true"] { border-bottom-color: var(--accent); }
+.tab[aria-selected="true"] span { color: var(--fg); }
+.grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 40px; margin-top: 24px; }
+@media (max-width: 860px) { .grid { grid-template-columns: 1fr; gap: 28px; } }
+h2 { font-size: 15px; text-transform: none; margin: 0 0 12px; color: var(--muted); font-weight: 600; }
+.agent-desc { margin: 0 0 18px; overflow-wrap: anywhere; }
+.skill { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; cursor: pointer; }
+.skill input { margin-top: 5px; }
+.skill .name { font-weight: 600; }
+.skill .sd { color: var(--muted); font-size: 14px; }
+.skill .mode { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+form .field { margin: 14px 0; }
+form label.fl { display: block; font-size: 14px; font-weight: 600; margin-bottom: 4px; }
+form label.fl small { font-weight: 400; color: var(--muted); }
+input[type=text], input[type=number], select, textarea {
+  width: 100%; font: 15px var(--mono); color: var(--fg); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; padding: 9px 10px;
+}
+textarea { min-height: 70px; resize: vertical; }
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.hint { font-size: 13px; color: var(--muted); margin-top: 4px; }
+.hint button { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
+.actions { display: flex; gap: 10px; margin-top: 18px; align-items: center; flex-wrap: wrap; }
+.btn { font: 600 15px var(--sans); border-radius: 6px; padding: 9px 16px; cursor: pointer; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-fg); }
+.btn.secondary { background: none; color: var(--fg); border-color: var(--line); }
+.btn:disabled { opacity: 0.5; cursor: default; }
+.empty { color: var(--muted); border-left: 2px solid var(--line); padding: 4px 0 4px 14px; }
+.taskhead { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: baseline; margin-bottom: 8px; }
+.taskhead .state { font-weight: 700; }
+.state.completed { color: var(--accent); }
+.state.input-required { color: var(--warn); }
+.state.failed, .state.rejected, .state.canceled { color: var(--bad); }
+.meta { font-size: 13px; color: var(--muted); }
+.meta a { white-space: nowrap; }
+ol.timeline { list-style: none; margin: 12px 0 0; padding: 0; border-left: 2px solid var(--line); }
+ol.timeline li { position: relative; padding: 2px 0 12px 16px; }
+ol.timeline li::before { content: ""; position: absolute; left: -6px; top: 9px; width: 10px; height: 10px; border-radius: 50%; background: var(--bg); border: 2px solid var(--muted); }
+ol.timeline li.completed::before { border-color: var(--accent); background: var(--accent); }
+ol.timeline li.input-required::before { border-color: var(--warn); }
+ol.timeline li.failed::before, ol.timeline li.rejected::before, ol.timeline li.canceled::before { border-color: var(--bad); }
+.tl-state { font-weight: 600; font-size: 14px; }
+.tl-time { font-size: 12px; color: var(--muted); font-family: var(--mono); margin-left: 8px; }
+.tl-msg { font-size: 14px; }
+.ask { margin-top: 14px; padding: 14px 0 0; border-top: 1px solid var(--line); }
+.ask p { margin: 0 0 8px; }
+.result { margin-top: 16px; }
+.result pre { white-space: pre-wrap; word-break: break-word; background: var(--code-bg); padding: 14px; border-radius: 6px; margin: 6px 0 0; font-size: 14px; line-height: 1.5; }
+details { margin-top: 20px; }
+details summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+details pre { white-space: pre-wrap; word-break: break-word; background: var(--code-bg); padding: 12px; border-radius: 6px; font-size: 12px; max-height: 420px; overflow: auto; }
+.client { margin-top: 48px; border-top: 1px solid var(--line); padding-top: 24px; }
+.client pre { background: var(--code-bg); padding: 12px 14px; border-radius: 6px; overflow-x: auto; font-size: 13px; }
+.client .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+.client .cols > div { min-width: 0; }
+@media (max-width: 860px) { .client .cols { grid-template-columns: 1fr; } }
+.error { color: var(--bad); font-size: 14px; margin-top: 10px; }
+footer { margin-top: 40px; font-size: 13px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Errand</h1>
+    <p>Two Gno.land realms on the Onyx testnet, each served as an Agent2Agent (A2A) agent by <code>errand-bridge</code>. Send a task from this page: the bridge signs a <code>SubmitTask</code> transaction with its own testnet key, and every step of the task is recorded in the realm.</p>
+    <div class="links"><a href="https://github.com/zzunkie/errand">Code</a><a href="https://youtu.be/Wi6BOovRyJM">Demo video</a><a href="https://onyx.testnets.gno.land/p/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/errand/v1$source">Package errand/v1</a></div>
+  </header>
+
+  <div class="tabs" role="tablist" id="tabs"></div>
+
+  <div class="grid">
+    <section>
+      <p class="agent-desc" id="agent-desc"></p>
+      <h2>Skill</h2>
+      <div id="skills"></div>
+      <form id="form" autocomplete="off">
+        <div id="fields"></div>
+        <div class="actions">
+          <button class="btn" type="submit" id="send">Send task</button>
+          <span class="meta" id="realm-link"></span>
+        </div>
+        <div class="error" id="form-error" hidden></div>
+      </form>
+    </section>
+
+    <section aria-live="polite">
+      <h2>Task</h2>
+      <div id="task"><p class="empty">Send a task to see it move through the A2A states. Each state change comes from the realm, with the block it was recorded in.</p></div>
+    </section>
+  </div>
+
+  <details id="rpc-log">
+    <summary>JSON-RPC messages exchanged with the agent</summary>
+    <pre id="rpc"></pre>
+  </details>
+
+  <section class="client">
+    <h2>Use it from any A2A client</h2>
+    <p>The page above is a plain A2A client written in a few lines of JavaScript. Any A2A v1.0 client can use the same agents:</p>
+    <div class="cols">
+      <div>
+        <div class="meta">Agent cards</div>
+        <pre id="cards"></pre>
+      </div>
+      <div>
+        <div class="meta">Official Python SDK (<code>pip install a2a-sdk</code>)</div>
+        <pre id="py"></pre>
+      </div>
+    </div>
+    <p class="meta">This public demo takes 12 messages per 10 minutes from one address. To use your own key, run <code>errand-bridge</code> as described in the README.</p>
+  </section>
+
+  <footer>Errand, built for the Gnome Tavern Hackathon. Testnet only: the bridge key holds testnet GNOT.</footer>
+</div>
+
+<script>
+const AGENTS = {
+  reader: {
+    path: '/reader',
+    label: 'Realm Reader',
+    sub: 'async: a worker claims the task and may ask you a question',
+    examples: { brief: { path: 'gno.land/r/gnoland/wugnot', words: '120' } },
+    hint: { brief: ['Try a path that does not exist, such as', 'gno.land/r/demo/wugnot', 'and the worker will ask which realm you meant.'] },
+  },
+  lookup: {
+    path: '/lookup',
+    label: 'Lookup Desk',
+    sub: 'sync: the realm answers inside SubmitTask',
+    examples: { 'resolve-user': { query: 'moul' }, balance: { address: 'g1manfred47kzduec920z88wfr64ylksmdcedlf5' } },
+    hint: {},
+  },
+};
+const STATE = {
+  TASK_STATE_SUBMITTED: 'submitted', TASK_STATE_WORKING: 'working', TASK_STATE_INPUT_REQUIRED: 'input-required',
+  TASK_STATE_COMPLETED: 'completed', TASK_STATE_FAILED: 'failed', TASK_STATE_CANCELED: 'canceled',
+  TASK_STATE_REJECTED: 'rejected', TASK_STATE_AUTH_REQUIRED: 'auth-required',
+};
+const LABEL = { submitted: 'Submitted', working: 'Working', 'input-required': 'Input required', completed: 'Completed', failed: 'Failed', canceled: 'Canceled', rejected: 'Rejected' };
+const TERMINAL = new Set(['completed', 'failed', 'canceled', 'rejected']);
+
+let current = 'reader';
+let card = null;
+let schemas = {}, modes = {};
+let rpcId = 0;
+let task = null;      // last task seen
+let steps = [];       // timeline entries
+let pollTimer = null;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
+
+function logRpc(dir, obj) {
+  const el = $('rpc');
+  el.textContent += (el.textContent ? '\n\n' : '') + dir + '\n' + JSON.stringify(obj, null, 2);
+  el.scrollTop = el.scrollHeight;
+}
+
+async function rpc(method, params) {
+  const body = { jsonrpc: '2.0', id: ++rpcId, method, params };
+  logRpc('→ ' + AGENTS[current].path + '/invoke', body);
+  const res = await fetch(AGENTS[current].path + '/invoke', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'A2A-Version': '1.0' }, body: JSON.stringify(body),
+  });
+  const out = await res.json();
+  logRpc('←', out);
+  if (out.error) throw new Error(out.error.message);
+  return out.result;
+}
+
+function renderTabs() {
+  $('tabs').innerHTML = Object.entries(AGENTS).map(([k, a]) =>
+    `<button class="tab" role="tab" aria-selected="${k === current}" data-k="${k}"><b>${esc(a.label)}</b><span>${esc(a.sub)}</span></button>`).join('');
+  for (const b of $('tabs').querySelectorAll('.tab')) b.onclick = () => select(b.dataset.k);
+}
+
+async function select(k) {
+  current = k;
+  stopPolling();
+  task = null; steps = [];
+  renderTabs();
+  renderTask();
+  $('skills').innerHTML = '<p class="meta">Reading the agent card…</p>';
+  $('fields').innerHTML = '';
+  try {
+    const r = await fetch(AGENTS[k].path + '/.well-known/agent-card.json');
+    card = await r.json();
+  } catch (e) {
+    $('skills').innerHTML = '<p class="error">Could not read the agent card.</p>';
+    return;
+  }
+  const ext = (card.capabilities.extensions || []).find((x) => x.params && x.params.schemas) || { params: {} };
+  schemas = ext.params.schemas || {};
+  modes = ext.params.modes || {};
+  $('agent-desc').textContent = card.description;
+  const realm = ext.params.realm || '';
+  $('realm-link').innerHTML = realm ? `realm <a href="https://onyx.testnets.gno.land${esc(realm.replace(/^gno\.land/, ''))}" target="_blank" rel="noopener">${esc(realm.replace(/^gno\.land\/r\/g1\w+/, 'r/…'))}</a>` : '';
+  $('skills').innerHTML = card.skills.map((s, i) => `
+    <label class="skill"><input type="radio" name="skill" value="${esc(s.id)}" ${i === 0 ? 'checked' : ''}>
+      <span><span class="name">${esc(s.name)}</span> <span class="mode">${esc(s.id)} · ${esc(modes[s.id] || '')}</span><br><span class="sd">${esc(s.description)}</span></span></label>`).join('');
+  for (const r of $('skills').querySelectorAll('input')) r.onchange = renderFields;
+  renderFields();
+  renderClient();
+}
+
+function skillId() { const r = $('skills').querySelector('input:checked'); return r ? r.value : null; }
+
+function renderFields() {
+  const id = skillId();
+  const sch = schemas[id] || { properties: {} };
+  const req = new Set(sch.required || []);
+  const ex = (AGENTS[current].examples || {})[id] || {};
+  let html = '';
+  const props = Object.entries(sch.properties || {}).sort((a, b) => (req.has(b[0]) ? 1 : 0) - (req.has(a[0]) ? 1 : 0));
+  for (const [name, p] of props) {
+    const label = `<label class="fl" for="f-${esc(name)}">${esc(name)} <small>${esc(p.type)}${req.has(name) ? ', required' : ''}</small></label>`;
+    let input;
+    if (p.enum) {
+      input = `<select id="f-${esc(name)}" name="${esc(name)}">${req.has(name) ? '' : '<option value=""></option>'}${p.enum.map((v) => `<option ${ex[name] === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
+    } else if (p.type === 'boolean') {
+      input = `<select id="f-${esc(name)}" name="${esc(name)}"><option value=""></option><option>true</option><option>false</option></select>`;
+    } else if (p.type === 'integer') {
+      input = `<input type="number" id="f-${esc(name)}" name="${esc(name)}" value="${esc(ex[name] || '')}" ${p.minimum != null ? `min="${p.minimum}"` : ''} ${p.maximum != null ? `max="${p.maximum}"` : ''}>`;
+    } else if ((p.maxLength || 0) > 200) {
+      input = `<textarea id="f-${esc(name)}" name="${esc(name)}" maxlength="${p.maxLength}">${esc(ex[name] || '')}</textarea>`;
+    } else {
+      input = `<input type="text" id="f-${esc(name)}" name="${esc(name)}" value="${esc(ex[name] || '')}" ${p.maxLength ? `maxlength="${p.maxLength}"` : ''}>`;
+    }
+    const desc = p.description ? `<div class="hint">${esc(p.description)}</div>` : '';
+    html += `<div class="field">${label}${input}${desc}</div>`;
+  }
+  const h = (AGENTS[current].hint || {})[id];
+  if (h) html += `<div class="hint">${esc(h[0])} <button type="button" id="try-hint">${esc(h[1])}</button> ${esc(h[2])}</div>`;
+  $('fields').innerHTML = html;
+  const tb = $('try-hint');
+  if (tb) tb.onclick = () => { const f = $('f-path'); if (f) { f.value = h[1]; f.focus(); } };
+}
+
+function readInput() {
+  const id = skillId();
+  const sch = schemas[id] || { properties: {} };
+  const input = {};
+  for (const [name, p] of Object.entries(sch.properties || {})) {
+    const el = $('f-' + name);
+    const v = el ? el.value.trim() : '';
+    if (v === '') continue;
+    if (p.type === 'integer') input[name] = Number(v);
+    else if (p.type === 'boolean') input[name] = v === 'true';
+    else input[name] = v;
+  }
+  return { skill: id, input };
+}
+
+function stateOf(t) { return STATE[t.status.state] || String(t.status.state).toLowerCase(); }
+function textOf(m) { return m && m.parts ? m.parts.map((p) => p.text || '').join('') : ''; }
+
+function record(t) {
+  const st = stateOf(t);
+  const msg = textOf(t.status.message);
+  const last = steps[steps.length - 1];
+  if (last && last.state === st && last.msg === msg) return;
+  steps.push({ state: st, msg, at: new Date() });
+}
+
+function shortHash(h) { return h && h.length > 16 ? h.slice(0, 8) + '…' + h.slice(-6) : h; }
+
+function renderTask() {
+  if (!task) {
+    $('task').innerHTML = '<p class="empty">Send a task to see it move through the A2A states. Each state change comes from the realm, with the block it was recorded in.</p>';
+    return;
+  }
+  const st = stateOf(task);
+  const md = task.metadata || {};
+  const page = md['errand.page'];
+  let html = `<div class="taskhead"><span class="state ${esc(st)}">${esc(LABEL[st] || st)}</span>
+    <span class="meta">${md['errand.taskId'] ? 'errand task ' + esc(md['errand.taskId']) + ' · ' : ''}${page ? `<a href="${esc(page)}" target="_blank" rel="noopener">task page on gnoweb ↗</a>` : ''}</span></div>
+    <div class="meta mono">A2A task ${esc(task.id)}${md['errand.tx'] ? '<br>SubmitTask tx ' + esc(shortHash(md['errand.tx'])) : ''}${md['errand.block'] ? ' · block ' + esc(md['errand.block']) : ''}</div>`;
+  html += '<ol class="timeline">' + steps.map((s) =>
+    `<li class="${esc(s.state)}"><span class="tl-state">${esc(LABEL[s.state] || s.state)}</span><span class="tl-time">${s.at.toTimeString().slice(0, 8)}</span>${s.msg ? `<div class="tl-msg">${esc(s.msg)}</div>` : ''}</li>`).join('') + '</ol>';
+  if (st === 'input-required') {
+    html += `<div class="ask"><p><b>Answer the worker's question</b></p>
+      <textarea id="reply" placeholder="Your answer goes back to the realm as AnswerTask"></textarea>
+      <div class="actions"><button class="btn" id="reply-btn">Send answer</button></div></div>`;
+  }
+  const art = (task.artifacts || []).find((a) => a.parts && a.parts.length);
+  if (art) html += `<div class="result"><div class="meta">Result, as stored in the realm</div><pre>${esc(art.parts.map((p) => p.text || JSON.stringify(p.data)).join('\n'))}</pre></div>`;
+  if (!TERMINAL.has(st)) html += `<div class="actions"><button class="btn secondary" id="cancel-btn">Cancel task</button><span class="meta" id="waiting"></span></div>`;
+  $('task').innerHTML = html;
+  const rb = $('reply-btn');
+  if (rb) rb.onclick = sendReply;
+  const cb = $('cancel-btn');
+  if (cb) cb.onclick = cancelTask;
+}
+
+function stopPolling() { if (pollTimer) clearTimeout(pollTimer); pollTimer = null; }
+
+function poll(started) {
+  stopPolling();
+  pollTimer = setTimeout(async () => {
+    try {
+      const t = await rpc('GetTask', { id: task.id });
+      task = t; record(t); renderTask();
+      const st = stateOf(t);
+      if (st === 'submitted' && Date.now() - started > 20000 && $('waiting')) {
+        $('waiting').textContent = 'Waiting in the realm\'s queue for a worker to claim it.';
+      }
+      if (!TERMINAL.has(st) && st !== 'input-required' && Date.now() - started < 15 * 60 * 1000) poll(started);
+    } catch (e) {
+      poll(started);
+    }
+  }, 1500);
+}
+
+async function send(ev) {
+  ev.preventDefault();
+  $('form-error').hidden = true;
+  const btn = $('send');
+  btn.disabled = true; btn.textContent = 'Signing and broadcasting…';
+  stopPolling(); task = null; steps = []; renderTask();
+  try {
+    const t = await rpc('SendMessage', {
+      message: { messageId: uuid(), role: 'ROLE_USER', parts: [{ data: readInput() }] },
+      configuration: { returnImmediately: true },
+    });
+    task = t.task;
+    record(task); renderTask();
+    if (!TERMINAL.has(stateOf(task))) poll(Date.now());
+  } catch (e) {
+    $('form-error').textContent = e.message; $('form-error').hidden = false;
+  } finally {
+    btn.disabled = false; btn.textContent = 'Send task';
+  }
+}
+
+async function sendReply() {
+  const text = ($('reply').value || '').trim();
+  if (!text) return;
+  $('reply-btn').disabled = true; $('reply-btn').textContent = 'Recording the answer…';
+  try {
+    const msg = { messageId: uuid(), role: 'ROLE_USER', taskId: task.id, parts: [{ text }] };
+    let r;
+    for (let i = 0; ; i++) {
+      try {
+        r = await rpc('SendMessage', { message: msg, configuration: { returnImmediately: true } });
+        break;
+      } catch (e) {
+        // a serverless instance may still be closing the request that submitted the task
+        if (i >= 4 || !/in progress/.test(e.message)) throw e;
+        await new Promise((ok) => setTimeout(ok, 1500));
+      }
+    }
+    if (r.task) { task = r.task; record(task); }
+    renderTask();
+    poll(Date.now());
+  } catch (e) {
+    $('reply-btn').disabled = false; $('reply-btn').textContent = 'Send answer';
+    alert(e.message);
+  }
+}
+
+async function cancelTask() {
+  $('cancel-btn').disabled = true;
+  try {
+    const t = await rpc('CancelTask', { id: task.id });
+    task = t; record(t); renderTask(); stopPolling();
+  } catch (e) {
+    alert(e.message);
+    $('cancel-btn').disabled = false;
+  }
+}
+
+function renderClient() {
+  const o = location.origin;
+  $('cards').textContent = Object.values(AGENTS).map((a) => `${a.label}\n${o}${a.path}/.well-known/agent-card.json`).join('\n\n');
+  $('py').textContent = `import asyncio, httpx
+from a2a.client import ClientConfig, create_client
+from a2a.helpers.proto_helpers import new_data_message
+from a2a.types import Role, SendMessageRequest
+
+async def main():
+    async with httpx.AsyncClient(timeout=None) as http:
+        client = await create_client(
+            "${o}/lookup", client_config=ClientConfig(httpx_client=http))
+        msg = new_data_message(
+            {"skill": "resolve-user", "input": {"query": "moul"}},
+            role=Role.ROLE_USER)
+        async for event in client.send_message(SendMessageRequest(message=msg)):
+            print(event)
+
+asyncio.run(main())`;
+}
+
+$('form').addEventListener('submit', send);
+select(location.hash === '#lookup' ? 'lookup' : 'reader');
+</script>
+</body>
+</html>

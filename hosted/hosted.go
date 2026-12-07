@@ -1,0 +1,88 @@
+// Package hosted is the hosted errand demo: one HTTP handler serves the two
+// example realms as public A2A agents, /reader (async, with a worker) and
+// /lookup (sync, answered by the realm). api/a2a.go mounts it as a Vercel
+// function.
+//
+// It is errand-bridge without a process of its own. Tasks live in the
+// realm under their A2A task ids, so any instance can answer GetTask,
+// replies and cancellations, whichever instance took the message.
+//
+// Environment: ERRAND_KEY (errand-bridge -export-key output, a testnet key
+// with a little GNOT), ERRAND_PUBLIC_URL (e.g. https://errand-a2a.vercel.app),
+// ERRAND_READER and ERRAND_LOOKUP (realm paths).
+package hosted
+
+import (
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/a2aproject/a2a-go/v2/a2asrv"
+
+	"github.com/zzunkie/errand/internal/bridge"
+	"github.com/zzunkie/errand/internal/errandrealm"
+	"github.com/zzunkie/errand/internal/gnochain"
+)
+
+var (
+	once    sync.Once
+	mux     http.Handler
+	initErr error
+)
+
+func env(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+
+func setup() {
+	c, err := gnochain.Dial(gnochain.Config{
+		RPC:     env("ERRAND_RPC", "https://rpc.onyx.testnets.gno.land:443"),
+		ChainID: env("ERRAND_CHAIN_ID", "onyx-1"),
+		PrivKey: os.Getenv("ERRAND_KEY"),
+	})
+	if err != nil {
+		initErr = err
+		return
+	}
+	base := strings.TrimRight(env("ERRAND_PUBLIC_URL", "https://"+os.Getenv("VERCEL_PROJECT_PRODUCTION_URL")), "/")
+	gnoweb := env("ERRAND_GNOWEB", "https://onyx.testnets.gno.land")
+	m := http.NewServeMux()
+	for _, a := range []struct{ prefix, path string }{
+		{"/reader", os.Getenv("ERRAND_READER")},
+		{"/lookup", os.Getenv("ERRAND_LOOKUP")},
+	} {
+		if a.path == "" {
+			continue
+		}
+		r := &errandrealm.Realm{Path: a.path, Gnoweb: gnoweb, C: c}
+		h, card, err := bridge.Handler(bridge.Options{
+			Realm: r, Client: c, BaseURL: base + a.prefix,
+			Poll: time.Second, MaxWait: 0, // no request outlives its response; GetTask reads the realm
+			Streaming: false, Stateless: true,
+		})
+		if err != nil {
+			initErr = err
+			return
+		}
+		m.Handle(a.prefix+"/", http.StripPrefix(a.prefix, h))
+		// a2a-go clients given an agent URL with a path fetch the card there
+		m.Handle(a.prefix, a2asrv.NewStaticAgentCardHandler(card))
+	}
+	mux = bridge.CORS(bridge.Limit(m, 12, 10*time.Minute))
+}
+
+// Handler serves the agents under /reader and /lookup. It reads the realms'
+// cards on first use.
+func Handler(w http.ResponseWriter, r *http.Request) {
+	once.Do(setup)
+	if initErr != nil {
+		http.Error(w, "errand demo is not configured: "+initErr.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	mux.ServeHTTP(w, r)
+}

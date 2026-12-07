@@ -51,7 +51,12 @@ func main() {
 	}
 	hc := &http.Client{Transport: bearer{token: token}, Timeout: 0}
 
-	card, err := agentcard.NewResolver(hc).Resolve(ctx, *agent)
+	var opts []agentcard.ResolveOption
+	if !strings.HasSuffix(*agent, ".json") {
+		// an agent served under a path, e.g. https://errand-a2a.vercel.app/lookup
+		opts = append(opts, agentcard.WithPath(".well-known/agent-card.json"))
+	}
+	card, err := agentcard.NewResolver(hc).Resolve(ctx, *agent, opts...)
 	if err != nil {
 		log.Fatalf("agent card: %v", err)
 	}

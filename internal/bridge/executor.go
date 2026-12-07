@@ -9,6 +9,7 @@ import (
 	"log"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
@@ -33,12 +34,26 @@ type Executor struct {
 	Card    *errandrealm.Card
 	Poll    time.Duration
 	MaxWait time.Duration
+
+	active sync.Map // a2a.TaskID -> struct{}: tasks a request is following
+}
+
+// Active reports whether a request is executing or following the task.
+func (e *Executor) Active(id a2a.TaskID) bool {
+	_, ok := e.active.Load(id)
+	return ok
+}
+
+func (e *Executor) track(id a2a.TaskID) func() {
+	e.active.Store(id, struct{}{})
+	return func() { e.active.Delete(id) }
 }
 
 // Execute handles a new message (SubmitTask) or a reply to a task waiting
 // for input (AnswerTask), then follows the task on chain.
 func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter.Seq2[a2a.Event, error] {
 	return func(yield func(a2a.Event, error) bool) {
+		defer e.track(ec.TaskID)()
 		if ec.StoredTask != nil {
 			e.answer(ctx, ec, yield)
 			return
@@ -72,6 +87,27 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 		task.Metadata[MetaPage] = e.Realm.TaskURL(id)
 		task.Metadata[MetaTx] = rc.Hash
 		task.Metadata[MetaBlock] = rc.Height
+		if e.MaxWait <= 0 {
+			// Hosts that freeze a process between requests: read the state
+			// once before answering and leave nothing running afterwards.
+			// GetTask reads later changes back from the realm.
+			if st, ok, err := e.Realm.Status(id); err == nil && ok {
+				task.Status = a2a.TaskStatus{
+					State:   a2a.TaskState(st.Wire),
+					Message: a2a.NewMessageForTask(a2a.MessageRoleAgent, ec, a2a.NewTextPart(StatusText(e.Realm, id, st))),
+				}
+				task.Metadata[MetaBlock] = st.Updated
+				if st.State == "completed" { // a sync skill answered in SubmitTask
+					task.Artifacts = []*a2a.Artifact{{
+						ID: a2a.NewArtifactID(), Name: "result",
+						Parts:    a2a.ContentParts{a2a.NewTextPart(st.Result)},
+						Metadata: map[string]any{MetaTaskID: id, MetaPage: e.Realm.TaskURL(id), MetaBlock: st.Updated},
+					}}
+				}
+			}
+			yield(task, nil)
+			return
+		}
 		if !yield(task, nil) {
 			return
 		}
@@ -108,7 +144,7 @@ func (e *Executor) answer(ctx context.Context, ec *a2asrv.ExecutorContext, yield
 			return
 		}
 		log.Printf("errand task %s: AnswerTask block %d, gas %d", id, rc.Height, rc.GasUsed)
-		if !yield(e.status(ec, a2a.TaskStateWorking, "Reply recorded on chain; the worker continues.", rc), nil) {
+		if !yield(e.status(ec, a2a.TaskStateWorking, "Reply recorded on chain; the worker continues.", rc), nil) || e.MaxWait <= 0 {
 			return
 		}
 		e.follow(ctx, ec, id, "working", reply, yield)
@@ -118,7 +154,8 @@ func (e *Executor) answer(ctx context.Context, ec *a2asrv.ExecutorContext, yield
 }
 
 // follow reads the task until it ends, needs input, the request goes away,
-// or MaxWait passes, and turns every change into an A2A event.
+// or MaxWait passes, and turns every change into an A2A event. With a
+// MaxWait of zero or less it reads the task once.
 func (e *Executor) follow(ctx context.Context, ec *a2asrv.ExecutorContext, id, lastState, lastNote string, yield func(a2a.Event, error) bool) {
 	deadline := time.Now().Add(e.MaxWait)
 	tick := time.NewTicker(e.Poll)
@@ -151,35 +188,51 @@ func terminalOrPaused(state string) bool {
 }
 
 func (e *Executor) emit(ec *a2asrv.ExecutorContext, id string, st errandrealm.Status, yield func(a2a.Event, error) bool) bool {
-	page := e.Realm.TaskURL(id)
-	at := " (block " + strconv.FormatInt(st.Updated, 10) + ")"
+	text := StatusText(e.Realm, id, st)
 	switch st.State {
 	case "submitted":
-		return yield(e.status(ec, a2a.TaskStateSubmitted, "Recorded on chain as task "+id+", waiting for a worker"+at, nil), nil)
+		return yield(e.status(ec, a2a.TaskStateSubmitted, text, nil), nil)
 	case "working":
-		return yield(e.status(ec, a2a.TaskStateWorking, "Claimed by worker "+st.Worker+at, nil), nil)
+		return yield(e.status(ec, a2a.TaskStateWorking, text, nil), nil)
 	case "input-required":
-		return yield(e.status(ec, a2a.TaskStateInputRequired, st.Note, nil), nil)
+		return yield(e.status(ec, a2a.TaskStateInputRequired, text, nil), nil)
 	case "completed":
 		art := a2a.NewArtifactEvent(ec, a2a.NewTextPart(st.Result))
 		art.Artifact.Name = "result"
-		art.Artifact.Metadata = map[string]any{MetaTaskID: id, MetaPage: page, MetaBlock: st.Updated}
+		art.Artifact.Metadata = map[string]any{MetaTaskID: id, MetaPage: e.Realm.TaskURL(id), MetaBlock: st.Updated}
 		if !yield(art, nil) {
 			return false
 		}
-		by := "Completed by worker " + st.Worker
-		if st.Worker == e.Realm.Address() {
-			by = "Completed by the realm in the submitting transaction"
-		}
-		return yield(e.status(ec, a2a.TaskStateCompleted, by+at, nil), nil)
+		return yield(e.status(ec, a2a.TaskStateCompleted, text, nil), nil)
 	case "failed":
-		return yield(e.status(ec, a2a.TaskStateFailed, st.Note+at, nil), nil)
+		return yield(e.status(ec, a2a.TaskStateFailed, text, nil), nil)
 	case "rejected":
-		return yield(e.status(ec, a2a.TaskStateRejected, st.Note+at, nil), nil)
+		return yield(e.status(ec, a2a.TaskStateRejected, text, nil), nil)
 	case "canceled":
-		return yield(e.status(ec, a2a.TaskStateCanceled, "Canceled"+at, nil), nil)
+		return yield(e.status(ec, a2a.TaskStateCanceled, text, nil), nil)
 	}
 	return true
+}
+
+// StatusText is the status message the bridge gives a task in state st.
+func StatusText(r *errandrealm.Realm, id string, st errandrealm.Status) string {
+	at := " (block " + strconv.FormatInt(st.Updated, 10) + ")"
+	switch st.State {
+	case "submitted":
+		return "Recorded on chain as task " + id + ", waiting for a worker" + at
+	case "working":
+		return "Claimed by worker " + st.Worker + at
+	case "input-required":
+		return st.Note
+	case "completed":
+		if st.Worker == r.Address() {
+			return "Completed by the realm in the submitting transaction" + at
+		}
+		return "Completed by worker " + st.Worker + at
+	case "canceled":
+		return "Canceled" + at
+	}
+	return st.Note + at
 }
 
 func (e *Executor) status(ec *a2asrv.ExecutorContext, state a2a.TaskState, text string, rc *gnochain.Receipt) *a2a.TaskStatusUpdateEvent {

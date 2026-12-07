@@ -20,6 +20,11 @@ type RealmStore struct {
 	*taskstore.InMemory
 	Realm     *errandrealm.Realm
 	Requester string // the bridge's address, the requester of its tasks
+	// Active reports whether a request of this process is following the
+	// task right now. A task in memory that nobody follows may be behind
+	// the realm (the worker moved it after the request returned), so Get
+	// reads its state again.
+	Active func(a2a.TaskID) bool
 }
 
 // NewRealmStore returns a store backed by r for tasks filed by requester.
@@ -30,6 +35,12 @@ func NewRealmStore(r *errandrealm.Realm, requester string) *RealmStore {
 // Get implements taskstore.Store.
 func (s *RealmStore) Get(ctx context.Context, id a2a.TaskID) (*taskstore.StoredTask, error) {
 	st, err := s.InMemory.Get(ctx, id)
+	if err == nil {
+		if st.Task.Status.State.Terminal() || (s.Active != nil && s.Active(id)) {
+			return st, nil
+		}
+		return s.refresh(ctx, st)
+	}
 	if !errors.Is(err, a2a.ErrTaskNotFound) {
 		return st, err
 	}
@@ -41,6 +52,48 @@ func (s *RealmStore) Get(ctx context.Context, id a2a.TaskID) (*taskstore.StoredT
 		return nil, err
 	}
 	return s.InMemory.Get(ctx, id)
+}
+
+// refresh brings a task kept in memory up to the realm's state. History and
+// context id stay as the client sent them.
+func (s *RealmStore) refresh(ctx context.Context, st *taskstore.StoredTask) (*taskstore.StoredTask, error) {
+	eid, _ := st.Task.Metadata[MetaTaskID].(string)
+	if eid == "" {
+		return st, nil
+	}
+	rs, ok, err := s.Realm.Status(eid)
+	if err != nil || !ok {
+		return st, nil // keep what we have; the realm is unreachable for now
+	}
+	note := ""
+	if m := st.Task.Status.Message; m != nil {
+		note = TextOf(m)
+	}
+	if string(st.Task.Status.State) == rs.Wire && note == StatusText(s.Realm, eid, rs) {
+		return st, nil
+	}
+	in, _, err := s.Realm.Input(eid)
+	if err != nil {
+		return st, nil
+	}
+	fresh := TaskFromRealm(s.Realm, st.Task.ID, eid, rs, in)
+	t := *st.Task
+	t.Status = fresh.Status
+	if m := t.Status.Message; m != nil {
+		m.TaskID, m.ContextID = t.ID, t.ContextID
+	}
+	t.Metadata = map[string]any{}
+	for k, v := range st.Task.Metadata {
+		t.Metadata[k] = v
+	}
+	t.Metadata[MetaBlock] = rs.Updated
+	if len(t.Artifacts) == 0 {
+		t.Artifacts = fresh.Artifacts
+	}
+	if _, err := s.InMemory.Update(ctx, &taskstore.UpdateRequest{Task: &t, PrevTask: st.Task, PrevVersion: st.Version}); err != nil {
+		return st, nil // someone else updated it meanwhile; theirs is as fresh
+	}
+	return s.InMemory.Get(ctx, st.Task.ID)
 }
 
 func (s *RealmStore) fromRealm(id a2a.TaskID) (*a2a.Task, error) {
@@ -82,11 +135,9 @@ func TaskFromRealm(r *errandrealm.Realm, id a2a.TaskID, eid string, st errandrea
 			MetaBlock:  st.Updated,
 		},
 	}
-	if st.Note != "" {
-		msg := a2a.NewMessage(a2a.MessageRoleAgent, a2a.NewTextPart(st.Note))
-		msg.TaskID, msg.ContextID = id, string(id)
-		t.Status.Message = msg
-	}
+	msg := a2a.NewMessage(a2a.MessageRoleAgent, a2a.NewTextPart(StatusText(r, eid, st)))
+	msg.TaskID, msg.ContextID = id, string(id)
+	t.Status.Message = msg
 	if st.State == "completed" {
 		t.Artifacts = []*a2a.Artifact{{
 			ID:       a2a.NewArtifactID(),

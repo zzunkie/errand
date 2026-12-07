@@ -15,7 +15,6 @@ package main
 
 import (
 	"crypto/rand"
-	"crypto/subtle"
 	"encoding/hex"
 	"flag"
 	"fmt"
@@ -24,8 +23,6 @@ import (
 	"net/http"
 	"os"
 	"time"
-
-	"github.com/a2aproject/a2a-go/v2/a2asrv"
 
 	"github.com/zzunkie/errand/internal/bridge"
 	"github.com/zzunkie/errand/internal/errandrealm"
@@ -47,10 +44,20 @@ func main() {
 		poll    = flag.Duration("poll", 2*time.Second, "how often to read the task's state from the realm")
 		waitFor = flag.Duration("max-wait", 30*time.Minute, "how long one request follows a task before handing back the current state")
 		tokFile = flag.String("token-file", "", "write the bearer token to this file (mode 0600) instead of printing it")
+		limit   = flag.Int("limit", 0, "with -auth none: messages one client IP may send per 10 minutes (0: no limit)")
+		export  = flag.Bool("export-key", false, "print the signing key in the form ERRAND_KEY takes (for a hosted bridge's secret store) and exit")
 	)
 	flag.Parse()
 	log.SetFlags(log.Ltime)
 	log.SetPrefix("[bridge] ")
+	if *export && *key != "" {
+		c, err := gnochain.Dial(gnochain.Config{RPC: *rpc, ChainID: *chainID, Home: *home, Key: *key, PasswordFile: *pwFile})
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(c.EncodeKey())
+		return
+	}
 	if *realm == "" || *key == "" {
 		fmt.Fprintln(os.Stderr, "usage: errand-bridge -realm <path> -key <gnokey name> [-password-file f]")
 		os.Exit(2)
@@ -61,10 +68,6 @@ func main() {
 		log.Fatal(err)
 	}
 	r := &errandrealm.Realm{Path: *realm, Gnoweb: *gnoweb, C: c}
-	card, err := r.ReadCard()
-	if err != nil {
-		log.Fatalf("read card from %s: %v", *realm, err)
-	}
 
 	base := *public
 	if base == "" {
@@ -74,21 +77,27 @@ func main() {
 	if *auth == "token" {
 		token = newToken()
 	}
-	agentCard := bridge.AgentCard(card, r, base+"/invoke", token != "")
-	exec := &bridge.Executor{Realm: r, Card: card, Poll: *poll, MaxWait: *waitFor}
-
-	mux := http.NewServeMux()
-	store := bridge.NewRealmStore(r, c.Address())
-	handler := a2asrv.NewHandler(exec, a2asrv.WithTaskStore(store))
-	mux.Handle("/invoke", requireToken(token, a2asrv.NewJSONRPCHandler(handler)))
-	mux.Handle(a2asrv.WellKnownAgentCardPath, a2asrv.NewStaticAgentCardHandler(agentCard))
+	agent, card, err := bridge.Handler(bridge.Options{
+		Realm: r, Client: c, BaseURL: base, Token: token,
+		Poll: *poll, MaxWait: *waitFor, Streaming: true,
+	})
+	if err != nil {
+		log.Fatalf("read card from %s: %v", *realm, err)
+	}
+	var h http.Handler = agent
+	if token == "" {
+		if *limit > 0 {
+			h = bridge.Limit(h, *limit, 10*time.Minute)
+		}
+		h = bridge.CORS(h)
+	}
 
 	ln, err := net.Listen("tcp", *listen)
 	if err != nil {
 		log.Fatal(err)
 	}
 	log.Printf("errand-bridge: %s (%d skills) as A2A agent %q", *realm, len(card.Skills), card.Name)
-	log.Printf("  agent card: %s%s", base, a2asrv.WellKnownAgentCardPath)
+	log.Printf("  agent card: %s/.well-known/agent-card.json", base)
 	log.Printf("  requester:  %s", c.Address())
 	log.Printf("  realm page: %s", r.HomeURL())
 	switch {
@@ -100,24 +109,8 @@ func main() {
 	case token != "":
 		fmt.Fprintf(os.Stderr, "  bearer token for this run: %s\n", token)
 	}
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
 	log.Fatal(srv.Serve(ln))
-}
-
-var _ a2asrv.AgentExecutor = (*bridge.Executor)(nil)
-
-func requireToken(token string, next http.Handler) http.Handler {
-	if token == "" {
-		return next
-	}
-	want := []byte("Bearer " + token)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) != 1 {
-			http.Error(w, "missing or wrong bearer token", http.StatusUnauthorized)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
 }
 
 func newToken() string {

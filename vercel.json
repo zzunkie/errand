@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "",
+  "outputDirectory": "web",
+  "functions": {
+    "api/a2a.go": { "maxDuration": 60 }
+  },
+  "rewrites": [
+    { "source": "/reader/:path*", "destination": "/api/a2a" },
+    { "source": "/lookup/:path*", "destination": "/api/a2a" }
+  ]
+}

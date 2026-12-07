@@ -35,6 +35,9 @@ type Config struct {
 	Home         string // gnokey home holding the keybase
 	Key          string // key name or address in that keybase
 	PasswordFile string // file whose first line is the keybase password
+	// PrivKey, when set, is the key itself (EncodeKey output) and replaces
+	// Home/Key/PasswordFile, for hosts without a keybase on disk.
+	PrivKey string
 }
 
 // Client signs and reads. Calls are serialized so that one key never races
@@ -54,6 +57,18 @@ func Dial(cfg Config) (*Client, error) {
 		return nil, fmt.Errorf("rpc: %w", err)
 	}
 	c := &Client{rpc: rpc, chainID: cfg.ChainID}
+	if cfg.PrivKey != "" {
+		bz, err := base64.StdEncoding.DecodeString(strings.TrimSpace(cfg.PrivKey))
+		if err != nil {
+			return nil, fmt.Errorf("private key: %w", err)
+		}
+		priv, err := crypto.PrivKeyFromBytes(bz)
+		if err != nil {
+			return nil, fmt.Errorf("private key: %w", err)
+		}
+		c.priv, c.addr = priv, priv.PubKey().Address()
+		return c, nil
+	}
 	if cfg.Key == "" {
 		return c, nil // read-only
 	}
@@ -92,12 +107,18 @@ func exportKey(home, name, pw string) (crypto.PrivKey, error) {
 	return disk.ExportPrivKey(name, pw)
 }
 
+// EncodeKey returns the signing key in the form Config.PrivKey takes.
+func (c *Client) EncodeKey() string { return base64.StdEncoding.EncodeToString(c.priv.Bytes()) }
+
 // Address is the signer's bech32 address.
 func (c *Client) Address() string { return c.addr.String() }
 
 // ChainError is a transaction the realm refused; Msg is the realm's panic
 // message, e.g. "errand: input field path is required".
-type ChainError struct{ Msg string }
+type ChainError struct {
+	Msg string
+	Log string // the node's full log for the refusal
+}
 
 func (e *ChainError) Error() string { return e.Msg }
 
@@ -124,7 +145,20 @@ func (c *Client) Call(realm, fn string, args ...string) (*Receipt, error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// Two processes signing with one key (hosted copies of the bridge) can
+	// race on the account sequence; the loser reads it again and retries.
+	for try := 0; ; try++ {
+		rc, err := c.call(realm, fn, args...)
+		var ce *ChainError
+		if try < 3 && errors.As(err, &ce) && strings.Contains(ce.Msg+ce.Log, "sequence") {
+			time.Sleep(time.Duration(500*(try+1)) * time.Millisecond)
+			continue
+		}
+		return rc, err
+	}
+}
 
+func (c *Client) call(realm, fn string, args ...string) (*Receipt, error) {
 	accNum, seq, err := c.account()
 	if err != nil {
 		return nil, err
@@ -139,7 +173,7 @@ func (c *Client) Call(realm, fn string, args ...string) (*Receipt, error) {
 		return nil, err
 	}
 	if sim.IsErr() {
-		return nil, &ChainError{Msg: panicMessage(sim.Log, sim.Error)}
+		return nil, &ChainError{Msg: panicMessage(sim.Log, sim.Error), Log: sim.Log}
 	}
 	gas := sim.GasUsed*13/10 + 200_000
 	tx, err := c.sign(msg, gas, accNum, seq)
@@ -155,10 +189,10 @@ func (c *Client) Call(realm, fn string, args ...string) (*Receipt, error) {
 		return nil, fmt.Errorf("broadcast: %w", err)
 	}
 	if res.CheckTx.IsErr() {
-		return nil, &ChainError{Msg: panicMessage(res.CheckTx.Log, res.CheckTx.Error)}
+		return nil, &ChainError{Msg: panicMessage(res.CheckTx.Log, res.CheckTx.Error), Log: res.CheckTx.Log}
 	}
 	if res.DeliverTx.IsErr() {
-		return nil, &ChainError{Msg: panicMessage(res.DeliverTx.Log, res.DeliverTx.Error)}
+		return nil, &ChainError{Msg: panicMessage(res.DeliverTx.Log, res.DeliverTx.Error), Log: res.DeliverTx.Log}
 	}
 	return &Receipt{
 		Data:     string(res.DeliverTx.Data),

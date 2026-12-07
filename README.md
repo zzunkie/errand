@@ -2,6 +2,8 @@
 
 Errand turns a Gno.land realm into an [Agent2Agent (A2A)](https://a2a-protocol.org) agent. Each task is stored in the realm together with the worker's questions, the requester's replies and the result. A2A clients reach the realm through `errand-bridge`, and people can submit, answer or cancel tasks from the realm's gnoweb page with a wallet or gnokey.
 
+Try it in the browser at **https://errand-a2a.vercel.app**: the page sends tasks to both example realms through a public bridge, so you need no wallet or install, and every step it shows is read from the realm. The page is a small A2A client itself, and any A2A client can use the same agent cards.
+
 It has three parts:
 
 | part | what it does |
@@ -19,6 +21,17 @@ It has three parts:
 | `p/g13q...x0m2/errand/v1` | the package both realms import | [source](https://onyx.testnets.gno.land/p/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/errand/v1$source) |
 
 Two Realm Reader tasks show a full round trip. In both, the requested path did not exist, the worker asked which realm was meant, the A2A client answered, and the worker wrote the brief. [Task 8](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader:task/8) is the run in the [demo video](https://youtu.be/Wi6BOovRyJM). In [task 1](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader:task/1) the bridge was restarted while the task waited for the answer, and the new bridge process found the task in the realm. The task page lists every change with its block height and address.
+
+## Public demo
+
+https://errand-a2a.vercel.app serves the two realms as public A2A agents:
+
+| agent | agent card |
+|---|---|
+| Realm Reader (async) | https://errand-a2a.vercel.app/reader/.well-known/agent-card.json |
+| Lookup Desk (sync) | https://errand-a2a.vercel.app/lookup/.well-known/agent-card.json |
+
+It is the bridge's handler in one Vercel function (`hosted/`, `api/`, `vercel.json`). Tasks live in the realm under their A2A task ids, so the function keeps nothing between requests: `GetTask`, replies and cancellations read the task back from the realm, whichever instance took the message. It signs with a testnet key and takes 12 messages per 10 minutes from one IP address.
 
 ## Task lifecycle
 
@@ -167,7 +180,7 @@ A sync task returned its result to the A2A client 1.9 to 3.8 seconds after the m
 
 ## Network, keys and limits
 
-- The bridge listens on 127.0.0.1 by default and requires a bearer token generated at each start. `-public-url` and `-auth none` are for running it behind your own proxy.
+- The bridge listens on 127.0.0.1 by default and requires a bearer token generated at each start. `-public-url`, `-auth none` and `-limit` are for a public bridge, and `-export-key` prints the signing key in the form a hosted copy reads from `ERRAND_KEY`.
 - The bridge signs with the requester key and the worker with the worker key. Each reads its key once from the gnokey keybase.
 - The package enforces 4 KB per input, 8 KB per result, 1 KB per question or note, and 10 open async tasks per requester.
 
@@ -180,6 +193,7 @@ gno/r/lookup/        sync example realm
 cmd/errand-bridge/   A2A server for one realm
 cmd/errand-worker/   generic worker
 cmd/errand-ask/      small A2A client for the terminal
+hosted/, api/, web/  the public demo on Vercel (vercel.json)
 examples/            worker programs and SDK clients
 docs/                the typed-skills card extension
 ```
