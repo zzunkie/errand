@@ -1,9 +1,12 @@
 // Package gnochain is the thin gno.land client the bridge and the worker
-// share: it signs MsgCall transactions with a local gnokey key, sizes their
-// gas by simulating first, and reads realm getters through vm/qeval_json.
+// share: it signs MsgCall transactions with a key from a local gnokey
+// keybase, sizes their gas by simulating first, and reads realm getters
+// through vm/qeval_json. It talks to the node over its RPC endpoint only and
+// does not depend on the node packages, so the binaries build without cgo.
 package gnochain
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -11,12 +14,14 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/gnolang/gno/gno.land/pkg/gnoclient"
 	"github.com/gnolang/gno/gno.land/pkg/sdk/vm"
+	"github.com/gnolang/gno/tm2/pkg/amino"
+	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
 	rpcclient "github.com/gnolang/gno/tm2/pkg/bft/rpc/client"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/crypto/keys"
@@ -35,18 +40,20 @@ type Config struct {
 // Client signs and reads. Calls are serialized so that one key never races
 // itself on the account sequence.
 type Client struct {
-	gc   *gnoclient.Client
-	addr crypto.Address
-	mu   sync.Mutex
+	rpc     *rpcclient.RPCClient
+	chainID string
+	priv    crypto.PrivKey
+	addr    crypto.Address
+	mu      sync.Mutex
 }
 
-// Dial opens the keybase and the RPC connection.
+// Dial opens the RPC connection and, when cfg.Key is set, loads the key.
 func Dial(cfg Config) (*Client, error) {
 	rpc, err := rpcclient.NewHTTPClient(cfg.RPC)
 	if err != nil {
 		return nil, fmt.Errorf("rpc: %w", err)
 	}
-	c := &Client{gc: &gnoclient.Client{RPCClient: rpc}}
+	c := &Client{rpc: rpc, chainID: cfg.ChainID}
 	if cfg.Key == "" {
 		return c, nil // read-only
 	}
@@ -58,9 +65,8 @@ func Dial(cfg Config) (*Client, error) {
 		}
 		pw = strings.TrimSpace(strings.SplitN(string(b), "\n", 2)[0])
 	}
-	// The on-disk keybase is locked while open, so the key is copied into
-	// memory and the directory released: a bridge and a worker can then
-	// share one gnokey home.
+	// The on-disk keybase is locked while open, so the key is read once and
+	// the directory released: a bridge and a worker can share one gnokey home.
 	var priv crypto.PrivKey
 	for try := 0; ; try++ {
 		priv, err = exportKey(cfg.Home, cfg.Key, pw)
@@ -72,11 +78,7 @@ func Dial(cfg Config) (*Client, error) {
 		}
 		time.Sleep(250 * time.Millisecond) // another process is reading its key
 	}
-	mem := keys.NewInMemory()
-	if err := mem.ImportPrivKey("signer", priv, pw); err != nil {
-		return nil, err
-	}
-	c.gc.Signer = &gnoclient.SignerFromKeybase{Keybase: mem, Account: "signer", Password: pw, ChainID: cfg.ChainID}
+	c.priv = priv
 	c.addr = priv.PubKey().Address()
 	return c, nil
 }
@@ -117,35 +119,46 @@ const (
 // simulation used plus a margin. A refusal by the realm comes back as a
 // *ChainError without anything being broadcast.
 func (c *Client) Call(realm, fn string, args ...string) (*Receipt, error) {
-	if c.gc.Signer == nil {
+	if c.priv == nil {
 		return nil, errors.New("gnochain: no signing key configured")
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	msg := vm.MsgCall{Caller: c.addr, PkgPath: realm, Func: fn, Args: args}
-	probe, err := c.signed(msg, gasCeiling)
+	accNum, seq, err := c.account()
 	if err != nil {
 		return nil, err
 	}
-	sim, err := c.gc.SimulateResult(probe)
+	msg := vm.MsgCall{Caller: c.addr, PkgPath: realm, Func: fn, Args: args}
+	probe, err := c.sign(msg, gasCeiling, accNum, seq)
 	if err != nil {
-		return nil, fmt.Errorf("simulate: %w", err)
+		return nil, err
+	}
+	sim, err := c.simulate(probe)
+	if err != nil {
+		return nil, err
 	}
 	if sim.IsErr() {
 		return nil, &ChainError{Msg: panicMessage(sim.Log, sim.Error)}
 	}
 	gas := sim.GasUsed*13/10 + 200_000
-	tx, err := c.signed(msg, gas)
+	tx, err := c.sign(msg, gas, accNum, seq)
 	if err != nil {
 		return nil, err
 	}
-	res, err := c.gc.BroadcastTxCommit(tx)
+	bz, err := amino.Marshal(tx)
 	if err != nil {
-		if res != nil && res.DeliverTx.IsErr() {
-			return nil, &ChainError{Msg: panicMessage(res.DeliverTx.Log, res.DeliverTx.Error)}
-		}
 		return nil, err
+	}
+	res, err := c.rpc.BroadcastTxCommit(context.Background(), bz)
+	if err != nil {
+		return nil, fmt.Errorf("broadcast: %w", err)
+	}
+	if res.CheckTx.IsErr() {
+		return nil, &ChainError{Msg: panicMessage(res.CheckTx.Log, res.CheckTx.Error)}
+	}
+	if res.DeliverTx.IsErr() {
+		return nil, &ChainError{Msg: panicMessage(res.DeliverTx.Log, res.DeliverTx.Error)}
 	}
 	return &Receipt{
 		Data:     string(res.DeliverTx.Data),
@@ -158,15 +171,78 @@ func (c *Client) Call(realm, fn string, args ...string) (*Receipt, error) {
 
 func fee(gas int64) int64 { return (gas*ugnotPerKGas + 999) / 1000 }
 
-func (c *Client) signed(msg vm.MsgCall, gas int64) (*std.Tx, error) {
-	tx, err := gnoclient.NewCallTx(gnoclient.BaseTxCfg{
-		GasWanted: gas,
-		GasFee:    fmt.Sprintf("%dugnot", fee(gas)),
-	}, msg)
+// account reads the signer's account number and sequence.
+func (c *Client) account() (accNum, seq uint64, err error) {
+	q, err := c.query("auth/accounts/"+c.addr.String(), nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	if len(q) == 0 || string(q) == "null" {
+		return 0, 0, fmt.Errorf("account %s does not exist on chain yet; fund it first", c.addr)
+	}
+	var acc struct {
+		BaseAccount struct {
+			AccountNumber string `json:"account_number"`
+			Sequence      string `json:"sequence"`
+		}
+	}
+	if err := json.Unmarshal(q, &acc); err != nil {
+		return 0, 0, fmt.Errorf("decode account: %w", err)
+	}
+	accNum, _ = strconv.ParseUint(acc.BaseAccount.AccountNumber, 10, 64)
+	seq, _ = strconv.ParseUint(acc.BaseAccount.Sequence, 10, 64)
+	return accNum, seq, nil
+}
+
+func (c *Client) sign(msg vm.MsgCall, gas int64, accNum, seq uint64) (*std.Tx, error) {
+	tx := std.Tx{
+		Msgs:       []std.Msg{msg},
+		Fee:        std.NewFee(gas, std.NewCoin("ugnot", fee(gas))),
+		Signatures: []std.Signature{{}}, // one signer; filled below
+	}
+	if err := tx.ValidateBasic(); err != nil {
+		return nil, err
+	}
+	bz, err := tx.GetSignBytes(c.chainID, accNum, seq)
 	if err != nil {
 		return nil, err
 	}
-	return c.gc.SignTx(*tx, 0, 0)
+	sig, err := c.priv.Sign(bz)
+	if err != nil {
+		return nil, err
+	}
+	tx.Signatures = []std.Signature{{PubKey: c.priv.PubKey(), Signature: sig}}
+	return &tx, nil
+}
+
+func (c *Client) simulate(tx *std.Tx) (*abci.ResponseDeliverTx, error) {
+	bz, err := amino.Marshal(tx)
+	if err != nil {
+		return nil, err
+	}
+	q, err := c.rpc.ABCIQuery(context.Background(), ".app/simulate", bz)
+	if err != nil {
+		return nil, fmt.Errorf("simulate: %w", err)
+	}
+	if q.Response.Error != nil {
+		return nil, fmt.Errorf("simulate: %w: %s", q.Response.Error, q.Response.Log)
+	}
+	res := new(abci.ResponseDeliverTx)
+	if err := amino.Unmarshal(q.Response.Value, res); err != nil {
+		return nil, fmt.Errorf("simulate: decode: %w", err)
+	}
+	return res, nil
+}
+
+func (c *Client) query(path string, data []byte) ([]byte, error) {
+	res, err := c.rpc.ABCIQuery(context.Background(), path, data)
+	if err != nil {
+		return nil, fmt.Errorf("query %s: %w", path, err)
+	}
+	if res.Response.Error != nil {
+		return nil, fmt.Errorf("query %s: %w: %s", path, res.Response.Error, res.Response.Log)
+	}
+	return res.Response.Data, nil
 }
 
 var panicLine = regexp.MustCompile(`(?m)^panic: (.+)$`)
@@ -217,7 +293,7 @@ func (v Value) Bool() bool { return v.Int() != 0 }
 
 // Eval evaluates expr (e.g. `TaskStatus("3")`) in realm, read-only.
 func (c *Client) Eval(realm, expr string) ([]Value, error) {
-	raw, _, err := c.gc.QEvalJSON(realm, expr)
+	raw, err := c.query("vm/qeval_json", []byte(realm+"."+expr))
 	if err != nil {
 		return nil, fmt.Errorf("qeval_json %s.%s: %w", realm, expr, err)
 	}
@@ -225,7 +301,7 @@ func (c *Client) Eval(realm, expr string) ([]Value, error) {
 		Results []Value `json:"results"`
 		Error   string  `json:"@error"`
 	}
-	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, fmt.Errorf("qeval_json %s.%s: decode: %w", realm, expr, err)
 	}
 	if out.Error != "" {

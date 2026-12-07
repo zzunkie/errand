@@ -48,7 +48,7 @@ The realm refuses any other transition. Only registered workers can claim, only 
 
 ## Quick start
 
-Requirements: Go 1.26, a gnokey key with some testnet GNOT ([faucet](https://faucet.gno.land)).
+Requirements: Go 1.26 (no C toolchain needed), a gnokey key with some testnet GNOT ([faucet](https://faucet.gno.land)).
 
 ```sh
 go install github.com/zzunkie/errand/cmd/...@latest
