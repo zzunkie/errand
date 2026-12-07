@@ -1,16 +1,16 @@
-// Package realmreader is an errand realm with an async skill: a worker
+// Package reader is an errand realm with an async skill: a worker
 // agent (an LLM that reads the chain through gnomcp) claims each task,
 // reads the realm it names, and writes a plain-language brief back here.
-package realmreader
+package reader
 
 import (
 	"strconv"
 	"strings"
 
-	errand "gno.land/p/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/errand/v0"
+	errand "gno.land/p/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/errand/v1"
 )
 
-const self = "gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/realmreader"
+const self = "gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader"
 
 // owner manages the worker list.
 var owner = address("g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2")
@@ -39,7 +39,7 @@ var inbox = errand.New(card)
 
 func assertOwner(cur realm) {
 	if cur.Previous().Address() != owner {
-		panic("realmreader: only the owner manages workers")
+		panic("reader: only the owner manages workers")
 	}
 }
 
@@ -101,6 +101,15 @@ func QueuedTasks(skill string, limit int) string { return inbox.QueueIDs(skill, 
 
 func IsWorker(addr address) bool { return inbox.IsWorker(addr) }
 
+// TaskByRef finds the task requester submitted with ref; the A2A bridge
+// uses it to find a task again after a restart.
+func TaskByRef(requester, ref string) (id string, ok bool) { return inbox.TaskByRef(requester, ref) }
+
+// HeldIDs and Exchange let a worker resume its tasks after a restart.
+func HeldIDs(worker string, limit int) string { return inbox.HeldIDs(worker, limit) }
+
+func Exchange(id string) (question, reply string) { return inbox.Exchange(id) }
+
 func CardInfo() (name, description, version string, skills int) { return inbox.CardInfo() }
 
 func SkillInfo(i int) (id, name, description, tags, examples string, sync bool, fields int) {
@@ -121,5 +130,5 @@ func Render(path string) string {
 		page, _ := strconv.Atoi(strings.TrimPrefix(path, "tasks?page="))
 		return inbox.RenderTasks(self, page)
 	}
-	return "# Not found\n\n[back](/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/realmreader)\n"
+	return "# Not found\n\n[back](/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader)\n"
 }

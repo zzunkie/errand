@@ -83,6 +83,10 @@ const (
 	MaxRefBytes    = 128
 )
 
+// A ref is unique per requester: Submit refuses a ref the requester already
+// used, so a client that retries a submission cannot create a second task,
+// and it can find the first one with TaskByRef.
+
 // MaxOpenPerRequester caps the async tasks one requester can have open
 // (submitted, working or input-required) at once, so one caller cannot
 // flood the queue.
@@ -101,7 +105,7 @@ type Task struct {
 	ID        string
 	Skill     string
 	Requester address
-	Ref       string // caller's correlation id, e.g. an A2A message or context id
+	Ref       string // caller's correlation id, unique per requester; the A2A bridge uses the A2A task id
 	Input     string // JSON object, validated against the skill's fields
 	State     State
 	Worker    address // who claimed it; the realm itself for sync skills
@@ -127,6 +131,8 @@ type Inbox struct {
 	queue   *avl.Tree // seqid binary of submitted async tasks -> nil
 	workers *avl.Tree // address -> nil
 	open    *avl.Tree // requester address -> int, open async tasks
+	refs    *avl.Tree // requester address + "/" + ref -> task id
+	held    *avl.Tree // worker address + "/" + seqid binary -> nil, tasks a worker holds
 }
 
 // New validates the card and returns an empty Inbox. It panics if the card
@@ -139,6 +145,8 @@ func New(card Card) *Inbox {
 		queue:   avl.NewTree(),
 		workers: avl.NewTree(),
 		open:    avl.NewTree(),
+		refs:    avl.NewTree(),
+		held:    avl.NewTree(),
 	}
 }
 
@@ -180,6 +188,12 @@ func (in *Inbox) Submit(requester address, skill, input, ref string) Task {
 	if len(ref) > MaxRefBytes {
 		panic("errand: ref is longer than " + strconv.Itoa(MaxRefBytes) + " bytes")
 	}
+	refKey := requester.String() + "/" + ref
+	if ref != "" {
+		if prev := in.refs.Get(refKey); prev != nil {
+			panic("errand: ref " + strconv.Quote(ref) + " is already used by task " + prev.(string))
+		}
+	}
 	sk.check(input)
 	if !sk.Sync {
 		if in.openCount(requester) >= MaxOpenPerRequester {
@@ -205,6 +219,9 @@ func (in *Inbox) Submit(requester address, skill, input, ref string) Task {
 	if !sk.Sync {
 		in.queue.Set(id.Binary(), nil)
 	}
+	if ref != "" {
+		in.refs.Set(refKey, t.ID)
+	}
 	emit(t, requester)
 	return t.copy()
 }
@@ -216,6 +233,7 @@ func (in *Inbox) Claim(worker address, id string) Task {
 	in.mustSync(t, false)
 	in.move(t, StateWorking, worker, "")
 	t.Worker = worker
+	in.held.Set(worker.String()+"/"+binaryID(t.ID), nil)
 	return t.copy()
 }
 
@@ -338,6 +356,53 @@ func (in *Inbox) Queue(skill string, limit int) []Task {
 	return out
 }
 
+// ByRef returns the id of the task requester submitted with ref.
+func (in *Inbox) ByRef(requester address, ref string) (string, bool) {
+	if ref == "" {
+		return "", false
+	}
+	v := in.refs.Get(requester.String() + "/" + ref)
+	if v == nil {
+		return "", false
+	}
+	return v.(string), true
+}
+
+// Held returns up to limit tasks worker holds (working or input-required),
+// oldest first. A worker that restarts uses it to pick up where it stopped.
+func (in *Inbox) Held(worker address, limit int) []Task {
+	out := []Task{}
+	prefix := worker.String() + "/"
+	in.held.Iterate(prefix, prefix+"\xff", func(k string, _ any) bool {
+		if len(out) >= limit {
+			return true
+		}
+		out = append(out, in.tasks.Get(k[len(prefix):]).(*Task).copy())
+		return false
+	})
+	return out
+}
+
+// Exchange returns the worker's latest question on a task and, if the
+// requester has answered it, the reply.
+func (in *Inbox) Exchange(id string) (question, reply string) {
+	t := in.task(id)
+	if t == nil {
+		return "", ""
+	}
+	for i := len(t.History) - 1; i >= 0; i-- {
+		c := t.History[i]
+		if c.State == StateInputRequired {
+			question = c.Note
+			if i+1 < len(t.History) && t.History[i+1].State == StateWorking {
+				reply = t.History[i+1].Note
+			}
+			return question, reply
+		}
+	}
+	return "", ""
+}
+
 // Recent returns up to limit tasks, newest first, skipping the first offset.
 func (in *Inbox) Recent(offset, limit int) []Task {
 	out := []Task{}
@@ -377,6 +442,9 @@ func (in *Inbox) move(t *Task, to State, by address, note string) {
 	}
 	if to.Terminal() && !in.card.skill(t.Skill).Sync {
 		in.open.Set(t.Requester.String(), in.openCount(t.Requester)-1)
+		if t.Worker != "" {
+			in.held.Remove(t.Worker.String() + "/" + binaryID(t.ID))
+		}
 	}
 	h := runtime.ChainHeight()
 	t.State = to

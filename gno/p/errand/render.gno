@@ -17,8 +17,9 @@ func (in *Inbox) RenderHome(realmPath string) string {
 	if c.Description != "" {
 		b.WriteString(sanitize.InlineText(c.Description) + "\n\n")
 	}
-	b.WriteString("An A2A agent on gno.land. Tasks, inputs, results and every state change live in this realm; " +
-		"any A2A client can reach it through the errand bridge, and any wallet can call it from this page.\n\n")
+	b.WriteString("This realm is an A2A agent. Its tasks, inputs, questions, results and every state change are stored here. " +
+		"Call it from this page with a wallet, or from any A2A client through " +
+		"[errand-bridge](https://github.com/zzunkie/errand#quick-start).\n\n")
 
 	b.WriteString("## Skills\n\n")
 	for _, s := range c.Skills {
@@ -32,10 +33,16 @@ func (in *Inbox) RenderHome(realmPath string) string {
 	} else {
 		b.WriteString(renderTable(realmPath, recent))
 	}
-	b.WriteString("Workers: " + strconv.Itoa(in.workers.Size()) +
-		" · tasks: " + strconv.Itoa(in.tasks.Size()) +
-		" · waiting: " + strconv.Itoa(in.queue.Size()) +
-		" · [all tasks](" + pathOf(realmPath) + ":tasks)\n")
+	b.WriteString("Tasks: " + strconv.Itoa(in.tasks.Size()) +
+		" · waiting for a worker: " + strconv.Itoa(in.queue.Size()) +
+		" · [all tasks](" + pathOf(realmPath) + ":tasks)\n\n")
+	if in.workers.Size() > 0 {
+		var ws []string
+		for _, w := range in.Workers() {
+			ws = append(ws, w.String())
+		}
+		b.WriteString("Workers: " + strings.Join(ws, ", ") + "\n")
+	}
 	return b.String()
 }
 
@@ -51,13 +58,17 @@ func renderSkill(realmPath string, s Skill) string {
 	}
 	b.WriteString("*" + mode + "*\n\n")
 	if len(s.Input) > 0 {
-		b.WriteString("| input field | type | required | rule |\n|---|---|---|---|\n")
+		b.WriteString("Input:\n\n")
 		for _, f := range s.Input {
-			req := ""
+			kind := f.Type
 			if f.Required {
-				req = "yes"
+				kind += ", required"
 			}
-			b.WriteString("| `" + f.Name + "` | " + f.Type + " | " + req + " | " + ruleOf(f) + " |\n")
+			line := "- `" + f.Name + "` (" + kind + ")"
+			if rule := ruleOf(f); rule != "" {
+				line += ": " + rule
+			}
+			b.WriteString(line + "\n")
 		}
 		b.WriteString("\n")
 	}
@@ -91,7 +102,7 @@ func ruleOf(f Field) string {
 			parts = append(parts, strconv.FormatInt(f.Min, 10)+" to "+strconv.FormatInt(f.Max, 10))
 		}
 	}
-	return strings.ReplaceAll(strings.Join(parts, "; "), "|", "\\|")
+	return strings.Join(parts, "; ")
 }
 
 // RenderTasks renders one page of tasks, newest first. path is the part of
@@ -138,7 +149,7 @@ func (in *Inbox) RenderTask(realmPath, id string) string {
 	}
 	var b strings.Builder
 	b.WriteString("# Task " + t.ID + ": " + badge(t.State) + "\n\n")
-	b.WriteString("| | |\n|---|---|\n")
+	b.WriteString("| field | value |\n|---|---|\n")
 	b.WriteString("| skill | `" + t.Skill + "` |\n")
 	b.WriteString("| A2A state | `" + t.State.Wire() + "` |\n")
 	b.WriteString("| requester | " + t.Requester.String() + " |\n")
@@ -160,7 +171,7 @@ func (in *Inbox) RenderTask(realmPath, id string) string {
 		b.WriteString("## Reason\n\n" + sanitize.Blockquote(t.Note) + "\n")
 	}
 	if t.Result != "" {
-		b.WriteString("## Result\n\n" + sanitize.BlockquoteRich(t.Result) + "\n")
+		b.WriteString("## Result\n\n" + sanitize.BlockquoteRich(hardBreaks(t.Result)) + "\n")
 	}
 	if !t.State.Terminal() {
 		b.WriteString("[Cancel](" + txlink.Realm(realmPath).NewLink("CancelTask").AddArgs("id", t.ID).URL() + ") (requester only)\n\n")
@@ -176,6 +187,18 @@ func (in *Inbox) RenderTask(realmPath, id string) string {
 	}
 	b.WriteString("\n[back](" + pathOf(realmPath) + ")\n")
 	return b.String()
+}
+
+// hardBreaks keeps single line breaks of a result visible: markdown would
+// join "name: x" and "address: y" on one line otherwise.
+func hardBreaks(s string) string {
+	lines := strings.Split(s, "\n")
+	for i := 0; i+1 < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) != "" && strings.TrimSpace(lines[i+1]) != "" {
+			lines[i] = strings.TrimRight(lines[i], " ") + "  "
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func badge(s State) string {

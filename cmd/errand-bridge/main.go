@@ -1,10 +1,12 @@
 // Command errand-bridge serves one errand realm as an A2A v1.0 agent.
 //
-// The realm is the source of truth: the bridge keeps no task state of its
-// own beyond what the a2a-go server needs while a request is open. A
-// message becomes a SubmitTask transaction, every state change the realm
-// records becomes an A2A status update, and the realm's result becomes the
-// task's artifact. Every update carries the gnoweb link of the task.
+// The realm is the source of truth: the bridge keeps tasks in memory only
+// while a request is open, and reads any other task back from the realm
+// (each task is filed with its A2A task id as ref), so a restarted bridge
+// still serves GetTask, replies and cancellations. A message becomes a
+// SubmitTask transaction, every state change the realm records becomes an
+// A2A status update, and the realm's result becomes the task's artifact.
+// Every update carries the gnoweb link of the task.
 //
 // Following the gnomcp a2a design note, the bridge runs in the foreground,
 // listens on 127.0.0.1 by default and protects /invoke with a bearer token
@@ -74,7 +76,9 @@ func main() {
 	exec := &bridge.Executor{Realm: r, Card: card, Poll: *poll, MaxWait: *waitFor}
 
 	mux := http.NewServeMux()
-	mux.Handle("/invoke", requireToken(token, a2asrv.NewJSONRPCHandler(a2asrv.NewHandler(exec))))
+	store := bridge.NewRealmStore(r, c.Address())
+	handler := a2asrv.NewHandler(exec, a2asrv.WithTaskStore(store))
+	mux.Handle("/invoke", requireToken(token, a2asrv.NewJSONRPCHandler(handler)))
 	mux.Handle(a2asrv.WellKnownAgentCardPath, a2asrv.NewStaticAgentCardHandler(agentCard))
 
 	ln, err := net.Listen("tcp", *listen)

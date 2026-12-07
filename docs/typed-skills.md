@@ -13,7 +13,7 @@ In `capabilities.extensions` of the agent card:
   "uri": "https://github.com/zzunkie/errand/blob/main/docs/typed-skills.md",
   "description": "Each skill takes a JSON object input. ...",
   "params": {
-    "realm": "gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/realmreader",
+    "realm": "gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader",
     "modes": { "brief": "async" },
     "schemas": {
       "brief": {

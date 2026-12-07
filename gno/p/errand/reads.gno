@@ -35,6 +35,21 @@ func (in *Inbox) QueueIDs(skill string, limit int) string {
 	return strings.Join(ids, ",")
 }
 
+// TaskByRef returns the id of the task requester submitted with ref.
+func (in *Inbox) TaskByRef(requester, ref string) (id string, ok bool) {
+	return in.ByRef(address(requester), ref)
+}
+
+// HeldIDs returns the ids of up to limit tasks worker holds, oldest first,
+// comma-separated.
+func (in *Inbox) HeldIDs(worker string, limit int) string {
+	ids := []string{}
+	for _, t := range in.Held(address(worker), limit) {
+		ids = append(ids, t.ID)
+	}
+	return strings.Join(ids, ",")
+}
+
 // CardInfo returns the card header and the number of skills.
 func (in *Inbox) CardInfo() (name, description, version string, skills int) {
 	c := in.card

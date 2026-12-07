@@ -340,3 +340,70 @@ func TestOpenTaskCap(t *testing.T) {
 	})
 	in.Submit(bob, "brief", `{"path":"p"}`, "") // other requesters are not affected
 }
+
+func TestRefsAreUniquePerRequester(t *testing.T) {
+	in := newInbox()
+	id := in.Submit(alice, "brief", `{"path":"p"}`, "a2a-task-1").ID
+	uassert.PanicsWithMessage(t, cur, `errand: ref "a2a-task-1" is already used by task 1`, func() {
+		in.Submit(alice, "brief", `{"path":"p"}`, "a2a-task-1")
+	})
+	got, ok := in.TaskByRef(alice.String(), "a2a-task-1")
+	uassert.True(t, ok)
+	uassert.Equal(t, id, got)
+
+	// Another requester may use the same ref; empty refs are never indexed.
+	other := in.Submit(carol, "brief", `{"path":"p"}`, "a2a-task-1").ID
+	got, _ = in.TaskByRef(carol.String(), "a2a-task-1")
+	uassert.Equal(t, other, got)
+	in.Submit(alice, "brief", `{"path":"p"}`, "")
+	in.Submit(alice, "brief", `{"path":"p"}`, "")
+	_, ok = in.TaskByRef(alice.String(), "")
+	uassert.False(t, ok)
+}
+
+func TestHeldTasks(t *testing.T) {
+	in := newInbox()
+	a := in.Submit(alice, "brief", `{"path":"a"}`, "").ID
+	b := in.Submit(alice, "brief", `{"path":"b"}`, "").ID
+	c := in.Submit(alice, "brief", `{"path":"c"}`, "").ID
+	uassert.Equal(t, "", in.HeldIDs(bob.String(), 10))
+	in.Claim(bob, a)
+	in.Claim(bob, b)
+	in.Claim(bob, c)
+	in.Ask(bob, b, "which one?")
+	uassert.Equal(t, a+","+b+","+c, in.HeldIDs(bob.String(), 10))
+	uassert.Equal(t, a, in.HeldIDs(bob.String(), 1))
+
+	in.Complete(bob, a, "done")
+	in.Cancel(alice, c)
+	uassert.Equal(t, b, in.HeldIDs(bob.String(), 10))
+	uassert.Equal(t, "", in.HeldIDs(carol.String(), 10))
+}
+
+func TestExchange(t *testing.T) {
+	in := newInbox()
+	id := in.Submit(alice, "brief", `{"path":"p"}`, "").ID
+	in.Claim(bob, id)
+	q, r := in.Exchange(id)
+	uassert.Equal(t, "", q)
+	in.Ask(bob, id, "which one?")
+	q, r = in.Exchange(id)
+	uassert.Equal(t, "which one?", q)
+	uassert.Equal(t, "", r)
+	in.Answer(alice, id, "the second")
+	q, r = in.Exchange(id)
+	uassert.Equal(t, "which one?", q)
+	uassert.Equal(t, "the second", r)
+}
+
+func TestRenderKeepsLineBreaks(t *testing.T) {
+	in := newInbox()
+	id := in.Submit(alice, "echo", `{"text":"x"}`, "").ID
+	in.Settle(realmA, id, "name: moul\naddress: g1abc\n\nsecond paragraph")
+	page := in.RenderTask("gno.land/r/test/desk", id)
+	uassert.True(t, strings.Contains(page, "name: moul  \n"), page)
+	uassert.False(t, strings.Contains(page, "g1abc  \n"), page)
+	home := in.RenderHome("gno.land/r/test/desk")
+	uassert.True(t, strings.Contains(home, "- `path` (string, required): at most 64 bytes"), home)
+	uassert.True(t, strings.Contains(home, "Workers: "+bob.String()), home)
+}

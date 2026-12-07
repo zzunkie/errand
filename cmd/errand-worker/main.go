@@ -81,6 +81,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	w := &worker{r: r, me: c.Address(), command: *command, limit: *limit, asked: map[string]waiting{}}
+	w.resume(ctx)
 	tick := time.NewTicker(*poll)
 	defer tick.Stop()
 	for {
@@ -99,6 +100,38 @@ type worker struct {
 	command string
 	limit   time.Duration
 	asked   map[string]waiting // tasks paused on a question, by id
+}
+
+// resume picks up the tasks this worker held when it last stopped: it runs
+// the program again on tasks still working and waits for answers on tasks
+// that asked a question.
+func (w *worker) resume(ctx context.Context) {
+	ids, err := w.r.Held(w.me, 50)
+	if err != nil {
+		log.Printf("held tasks: %v", err)
+		return
+	}
+	for _, id := range ids {
+		st, ok, err := w.r.Status(id)
+		if err != nil || !ok {
+			continue
+		}
+		q, reply, err := w.r.Exchange(id)
+		if err != nil {
+			continue
+		}
+		switch st.State {
+		case "input-required":
+			w.asked[id] = waiting{question: q}
+			log.Printf("task %s: still waiting for an answer", id)
+		case "working":
+			log.Printf("task %s: resuming", id)
+			if reply == "" {
+				q = ""
+			}
+			w.run(ctx, id, q, reply)
+		}
+	}
 }
 
 func (w *worker) round(ctx context.Context, skill string) {

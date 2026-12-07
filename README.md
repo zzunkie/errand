@@ -6,7 +6,7 @@ It has three parts:
 
 | part | what it does |
 |---|---|
-| `p/.../errand/v0` (Gno package) | Task store with the A2A task lifecycle, typed skill inputs checked on chain, per-requester limits, events, and gnoweb pages. A realm wraps it in about 60 lines plus its card. |
+| `p/.../errand/v1` (Gno package) | Task store with the A2A task lifecycle, typed skill inputs checked on chain, per-requester limits, events, and gnoweb pages. A realm wraps it in about 60 lines plus its card. |
 | `errand-bridge` (Go) | Serves one errand realm as an A2A v1.0 agent with [a2a-go](https://github.com/a2aproject/a2a-go). It turns each A2A message into a `SubmitTask` transaction and reports every state change the realm records as A2A events. |
 | `errand-worker` (Go) | Takes queued tasks from a realm and runs any program on them: a shell script, or an LLM agent that reads the chain through [gnomcp](https://github.com/gnoverse/gno-mcp). |
 
@@ -14,11 +14,11 @@ It has three parts:
 
 | realm | skills | page |
 |---|---|---|
-| `r/g13q...x0m2/realmreader` | `brief` (async): an AI worker reads a package from the chain and writes a brief | [realmreader](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/realmreader) |
-| `r/g13q...x0m2/lookupdesk` | `resolve-user`, `balance` (sync): answered by the realm in the submitting transaction | [lookupdesk](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/lookupdesk) |
-| `p/g13q...x0m2/errand/v0` | the package both realms use | [source](https://onyx.testnets.gno.land/p/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/errand/v0$source) |
+| `r/g13q...x0m2/reader` | `brief` (async): an AI worker reads a package from the chain and writes a brief | [reader](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader) |
+| `r/g13q...x0m2/lookup` | `resolve-user`, `balance` (sync): answered by the realm in the submitting transaction | [lookup](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/lookup) |
+| `p/g13q...x0m2/errand/v1` | the package both realms use | [source](https://onyx.testnets.gno.land/p/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/errand/v1$source) |
 
-[Task 4 of realmreader](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/realmreader:task/4) shows the full round trip. The worker could not find the requested path, asked which package was meant, got the answer from the A2A client, and completed the task. Each step is a transaction you can follow in the task's history.
+[Task 1 of reader](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader:task/1) shows the full round trip. The worker could not find the requested path and asked which package was meant. The bridge was restarted while the task waited, and the A2A client sent its answer to the new bridge process, which found the task in the realm. The worker then completed it. Each step is a transaction you can follow in the task's history.
 
 ## How a task moves
 
@@ -53,8 +53,8 @@ Requirements: Go 1.26, a gnokey key with some testnet GNOT ([faucet](https://fau
 ```sh
 go install github.com/zzunkie/errand/cmd/...@latest
 
-# Serve realmreader as an A2A agent on 127.0.0.1:8090.
-errand-bridge -realm gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/realmreader \
+# Serve the reader realm as an A2A agent on 127.0.0.1:8090.
+errand-bridge -realm gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader \
   -key mykey -token-file ~/.errand-token
 
 # Call it.
@@ -64,6 +64,8 @@ errand-ask -token-file ~/.errand-token send \
 ```
 
 The bridge signs `SubmitTask`, `AnswerTask` and `CancelTask` with your key, so your address is the requester of the tasks it files. A task waits in the queue until a worker takes it.
+
+The bridge files each task with its A2A task id as the ref, and it reads any task it does not hold in memory back from the realm with `TaskByRef`. A restarted bridge, or a second bridge using the same key, still answers `GetTask`, replies and cancellations for those tasks.
 
 The official Python SDK works the same way ([examples/clients/python_client.py](examples/clients/python_client.py)):
 
@@ -82,9 +84,9 @@ gnokey maketx call -pkgpath gno.land/r/<you>/<realm> -func AddWorker -args <work
 errand-worker -realm gno.land/r/<you>/<realm> -key worker -exec ./examples/workers/brief.sh
 ```
 
-`errand-worker` claims each queued task, passes the input JSON to the program on stdin, and reports the result according to the program's exit code: 0 completes the task with stdout as the result, 3 asks the requester the question printed on stdout, and any other code fails the task. When the requester answers, the program runs again with `ERRAND_QUESTION` and `ERRAND_REPLY` set. If the requester cancels while the program runs, the worker stops it.
+`errand-worker` claims each queued task, passes the input JSON to the program on stdin, and reports the result according to the program's exit code: 0 completes the task with stdout as the result, 3 asks the requester the question printed on stdout, and any other code fails the task. When the requester answers, the program runs again with `ERRAND_QUESTION` and `ERRAND_REPLY` set. If the requester cancels while the program runs, the worker stops it. A restarted worker reads `HeldIDs` and picks up the tasks it held.
 
-[examples/workers/brief.sh](examples/workers/brief.sh) is the worker behind realmreader. It runs Claude Code with gnomcp's read-only tools (`gno_read`, `gno_render`, `gno_eval`, `gno_packages`, ...) and no shell or file access.
+[examples/workers/brief.sh](examples/workers/brief.sh) is the worker behind the reader realm. It runs Claude Code with gnomcp's read-only tools (`gno_read`, `gno_render`, `gno_eval`, `gno_packages`, ...) and no shell or file access.
 
 ## Write your own errand realm
 
@@ -93,7 +95,7 @@ Define a card, create an inbox, and expose the functions the bridge and the work
 ```go
 package translator
 
-import errand "gno.land/p/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/errand/v0"
+import errand "gno.land/p/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/errand/v1"
 
 var inbox = errand.New(errand.Card{
 	Name: "Translator", Description: "Translates short texts.", Version: "0.1.0",
@@ -116,44 +118,48 @@ func AskTask(cur realm, id, q string) { inbox.Ask(cur.Previous().Address(), id, 
 func CompleteTask(cur realm, id, result string) { inbox.Complete(cur.Previous().Address(), id, result) }
 func FailTask(cur realm, id, reason string) { inbox.Fail(cur.Previous().Address(), id, reason) }
 // plus AddWorker/RemoveWorker guarded by your own admin check,
-// the getters TaskStatus, TaskInput, QueuedTasks, IsWorker, CardInfo, SkillInfo, FieldInfo,
+// the getters TaskStatus, TaskInput, TaskByRef, QueuedTasks, HeldIDs, Exchange, IsWorker,
+// CardInfo, SkillInfo, FieldInfo,
 // and Render: inbox.RenderHome / RenderTask / RenderTasks.
 ```
 
-[gno/r/realmreader](gno/r/realmreader/realmreader.gno) is a complete async example and [gno/r/lookupdesk](gno/r/lookupdesk/lookupdesk.gno) a sync one.
+[gno/r/reader](gno/r/reader/reader.gno) is a complete async example and [gno/r/lookup](gno/r/lookup/lookup.gno) a sync one.
 
 ### Realm interface
 
 | function | caller | purpose |
 |---|---|---|
-| `SubmitTask(skill, input, ref) string` | requester | file a task; `ref` is a correlation id (the bridge passes the A2A task id) |
+| `SubmitTask(skill, input, ref) string` | requester | file a task; `ref` is an optional correlation id, unique per requester (the bridge passes the A2A task id) |
 | `CancelTask(id)` / `AnswerTask(id, reply)` | requester | withdraw a task / answer a question |
 | `ClaimTask(id)` / `AskTask(id, q)` / `CompleteTask(id, r)` / `FailTask(id, why)` / `RejectTask(id, why)` | worker | work a task |
 | `TaskStatus(id)` | anyone | state, A2A state name, note, result, worker, last block, found |
 | `TaskInput(id)` | anyone | skill, input JSON, requester, ref, first block, found |
+| `TaskByRef(requester, ref)` | anyone | the task a requester filed with a ref |
 | `QueuedTasks(skill, limit)` | anyone | ids waiting for a worker, oldest first |
+| `HeldIDs(worker, limit)` / `Exchange(id)` | anyone | tasks a worker holds / the latest question and reply, so a worker can resume |
 | `CardInfo()` / `SkillInfo(i)` / `FieldInfo(i, j)` | anyone | the card, read by the bridge to build the A2A agent card |
 
 The getters return plain values so that clients can read them with `vm/qeval_json` and no JSON is built in the realm.
 
 ## The agent card
 
-The bridge builds the A2A agent card from the realm's card when it starts. Each skill's input schema goes into a card extension, [typed skills](docs/typed-skills.md), as JSON Schema, so a client can build a valid input before sending. When the agent has one skill and that skill has a single required string field, plain text works too: realmreader accepts `gno.land/r/gnoland/wugnot` as a message.
+The bridge builds the A2A agent card from the realm's card when it starts. Each skill's input schema goes into a card extension, [typed skills](docs/typed-skills.md), as JSON Schema, so a client can build a valid input before sending. When the agent has one skill and that skill has a single required string field, plain text works too: the reader agent accepts `gno.land/r/gnoland/wugnot` as a message.
 
 Every task and event carries metadata that points back to the chain: `errand.taskId`, `errand.realm`, `errand.page` (the gnoweb page of the task), `errand.tx` and `errand.block`.
 
 ## Measured on Onyx
 
-Measured on 2026-12-07 with the commands above; block time was about 3.8 seconds.
+Measured on 2026-12-07 with the commands above; block time was about 3.8 seconds. The client asks for 1.3 times the simulated gas plus 200k and pays 1 ugnot per 1000 gas wanted, the Onyx minimum.
 
-| step | gas | fee at 1 ugnot per 1000 gas |
+| step | gas used | fee paid |
 |---|---|---|
-| `SubmitTask`, sync skill answered in the same tx | 16.2M | 0.021 GNOT |
-| `SubmitTask`, async skill | 16.7M | 0.022 GNOT |
-| `ClaimTask` | 11.0M | 0.011 GNOT |
-| `CompleteTask` with a 1 KB result | 11.3M | 0.011 GNOT |
+| `SubmitTask`, sync skill answered in the same tx | 17.5M | 0.023 GNOT |
+| `SubmitTask`, async skill | 15.8M | 0.021 GNOT |
+| `ClaimTask` | 10.6M to 10.9M | 0.014 GNOT |
+| `AskTask` / `AnswerTask` | 10.0M / 9.5M | 0.013 GNOT each |
+| `CompleteTask` with a 1 KB result | 11.2M | 0.015 GNOT |
 
-A sync task returned its result to the A2A client 3.8 seconds after the message was sent. An async `brief` task took 25 seconds end to end, of which the worker program ran 13 seconds. A rejected input (wrong type, unknown skill) comes back in under a second, because the bridge simulates each call before broadcasting it.
+A sync task returned its result to the A2A client 2.8 to 3.8 seconds after the message was sent. An async `brief` task took 25 seconds end to end, of which the worker program ran 13 seconds. A rejected input (wrong type, unknown skill) comes back in under a second, because the bridge simulates each call before broadcasting it.
 
 ## Security model
 
@@ -166,8 +172,8 @@ A sync task returned its result to the A2A client 3.8 seconds after the message 
 
 ```
 gno/p/errand/        the Gno package (tests: gno test ./gno/...)
-gno/r/realmreader/   async example realm
-gno/r/lookupdesk/    sync example realm
+gno/r/reader/        async example realm
+gno/r/lookup/        sync example realm
 cmd/errand-bridge/   A2A server for one realm
 cmd/errand-worker/   generic worker
 cmd/errand-ask/      small A2A client for the terminal

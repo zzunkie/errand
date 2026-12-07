@@ -136,6 +136,36 @@ func (r *Realm) Queued(skill string, limit int) ([]string, error) {
 	return strings.Split(v[0].Str(), ","), nil
 }
 
+// TaskByRef reads TaskByRef(requester, ref).
+func (r *Realm) TaskByRef(requester, ref string) (string, bool, error) {
+	v, err := r.eval("TaskByRef("+gnochain.Quote(requester)+", "+gnochain.Quote(ref)+")", 2)
+	if err != nil {
+		return "", false, err
+	}
+	return v[0].Str(), v[1].Bool(), nil
+}
+
+// Held reads HeldIDs(worker, limit): the tasks a worker holds.
+func (r *Realm) Held(worker string, limit int) ([]string, error) {
+	v, err := r.eval(fmt.Sprintf("HeldIDs(%s, %d)", gnochain.Quote(worker), limit), 1)
+	if err != nil {
+		return nil, err
+	}
+	if v[0].Str() == "" {
+		return nil, nil
+	}
+	return strings.Split(v[0].Str(), ","), nil
+}
+
+// Exchange reads Exchange(id): the worker's latest question and the reply.
+func (r *Realm) Exchange(id string) (question, reply string, err error) {
+	v, err := r.eval("Exchange("+gnochain.Quote(id)+")", 2)
+	if err != nil {
+		return "", "", err
+	}
+	return v[0].Str(), v[1].Str(), nil
+}
+
 // IsWorker reads IsWorker(addr).
 func (r *Realm) IsWorker(addr string) (bool, error) {
 	v, err := r.eval("IsWorker(address("+gnochain.Quote(addr)+"))", 1)

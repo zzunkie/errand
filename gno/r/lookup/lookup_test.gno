@@ -1,4 +1,4 @@
-package lookupdesk
+package lookup
 
 import (
 	"strconv"
@@ -19,7 +19,7 @@ func TestBalanceSettlesInSameTx(cur realm, t *testing.T) {
 	uassert.Equal(t, "completed", state)
 	uassert.Equal(t, "TASK_STATE_COMPLETED", wire)
 	uassert.True(t, strings.HasPrefix(result, alice.String()), result)
-	uassert.Equal(t, "gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/lookupdesk", self)
+	uassert.Equal(t, "gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/lookup", self)
 	uassert.True(t, worker != "")
 }
 

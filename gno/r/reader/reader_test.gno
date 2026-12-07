@@ -1,4 +1,4 @@
-package realmreader
+package reader
 
 import (
 	"testing"
@@ -48,7 +48,7 @@ func TestLifecycleThroughRealm(cur realm, t *testing.T) {
 
 func TestOnlyOwnerManagesWorkers(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice))
-	uassert.AbortsWithMessage(t, cur, "realmreader: only the owner manages workers", func() {
+	uassert.AbortsWithMessage(t, cur, "reader: only the owner manages workers", func() {
 		AddWorker(cross(cur), alice)
 	})
 }

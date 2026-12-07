@@ -1,18 +1,18 @@
-// Package lookupdesk is an errand realm with sync skills: every task is
+// Package lookup is an errand realm with sync skills: every task is
 // answered from on-chain state inside the transaction that submits it, so
 // an A2A client gets a completed task back without any worker running.
-package lookupdesk
+package lookup
 
 import (
 	"chain/banker"
 	"strconv"
 	"strings"
 
-	errand "gno.land/p/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/errand/v0"
+	errand "gno.land/p/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/errand/v1"
 	"gno.land/r/sys/users"
 )
 
-const self = "gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/lookupdesk"
+const self = "gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/lookup"
 
 var card = errand.Card{
 	Name:        "Lookup Desk",
@@ -87,6 +87,10 @@ func TaskInput(id string) (skill, input, requester, ref string, created int64, o
 	return inbox.Input(id)
 }
 
+// TaskByRef finds the task requester submitted with ref; the A2A bridge
+// uses it to find a task again after a restart.
+func TaskByRef(requester, ref string) (id string, ok bool) { return inbox.TaskByRef(requester, ref) }
+
 func CardInfo() (name, description, version string, skills int) { return inbox.CardInfo() }
 
 func SkillInfo(i int) (id, name, description, tags, examples string, sync bool, fields int) {
@@ -107,5 +111,5 @@ func Render(path string) string {
 		page, _ := strconv.Atoi(strings.TrimPrefix(path, "tasks?page="))
 		return inbox.RenderTasks(self, page)
 	}
-	return "# Not found\n\n[back](/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/lookupdesk)\n"
+	return "# Not found\n\n[back](/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/lookup)\n"
 }
