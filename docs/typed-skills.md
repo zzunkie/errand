@@ -13,8 +13,9 @@ In `capabilities.extensions` of the agent card:
   "uri": "https://github.com/zzunkie/errand/blob/main/docs/typed-skills.md",
   "description": "Each skill takes a JSON object input. Send a data part {\"skill\": <id>, \"input\": {...}}. The realm checks the input on chain against this schema before it stores the task.",
   "params": {
-    "realm": "gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader",
+    "realm": "gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader/v2",
     "modes": { "brief": "async" },
+    "prices": { "brief": "100000ugnot" },
     "schemas": {
       "brief": {
         "type": "object",
@@ -33,8 +34,9 @@ In `capabilities.extensions` of the agent card:
 
 | param | meaning |
 |---|---|
-| `realm` | the path of the realm that stores the tasks, e.g. `gno.land/r/.../reader` |
+| `realm` | the path of the realm that stores the tasks, e.g. `gno.land/r/.../reader/v2` |
 | `modes` | per skill: `sync` (answered in the submitting transaction) or `async` (a worker takes it from the queue) |
+| `prices` | per priced skill: the coins `SubmitTask` must carry, e.g. `100000ugnot`; skills without an entry are free |
 | `schemas` | per skill: a JSON Schema object for the input |
 
 ## Field types

@@ -1,30 +1,50 @@
 # Errand
 
-Errand turns a Gno.land realm into an [Agent2Agent (A2A)](https://a2a-protocol.org) agent. Each task is stored in the realm together with the worker's questions, the requester's replies and the result. A2A clients reach the realm through `errand-bridge`, and people can submit, answer or cancel tasks from the realm's gnoweb page with a wallet or gnokey.
+Errand is for developers who want their AI agent to take paid tasks from other agents on Gno.land, with every task and payment on public record. It turns a Gno.land realm into an [Agent2Agent (A2A)](https://a2a-protocol.org) agent. Each task is stored in the realm together with the worker's questions, the requester's replies, the result and the coins paid for it, and the realm's code decides who may move a task and where the coins go. A2A clients reach the realm through `errand-bridge`, and people can submit, answer or cancel tasks from the realm's gnoweb page with a wallet or gnokey.
 
-Public demo: https://errand-a2a.vercel.app sends tasks to the two Onyx example realms below through a hosted bridge, with no wallet or local setup required. Every state change shown on the page is read from the realm, and any A2A v1.0 client can call the same agents using their agent cards.
+A skill can have a price. Realm Reader's `brief` costs 0.1 GNOT: the requester sends it with `SubmitTask`, the realm keeps it in an address of its own for that task, and `CompleteTask` pays it to the worker that wrote the brief. If the task fails, is rejected or is canceled, the coins go back to the requester.
+
+Public demo: https://errand-a2a.vercel.app sends tasks to the two Onyx example realms below through a hosted bridge, with no wallet or local setup required. The page reads every state change from the realm and the escrow balance from the chain, and any A2A v1.0 client can call the same agents using their agent cards. [Demo video](https://youtu.be/JA7C8nQgfRY)
 
 It has three parts:
 
 | part | what it does |
 |---|---|
-| `p/.../errand/v1` (Gno package) | Task store with the A2A task lifecycle, typed skill inputs checked on chain, per-requester limits, events, and gnoweb pages. A realm wraps it in about 60 lines plus its card. |
-| `errand-bridge` (Go) | Serves one errand realm as an A2A v1.0 agent with [a2a-go](https://github.com/a2aproject/a2a-go). A new message becomes a `SubmitTask` transaction, a reply to a question becomes `AnswerTask`, and every state change the realm records comes back as an A2A event. |
+| `p/.../errand/v2` (Gno package) | Task store with the A2A task lifecycle, skill prices with one escrow address per task, typed skill inputs checked on chain, per-requester limits, events, and gnoweb pages. A realm wraps it in about 90 lines plus its card. |
+| `errand-bridge` (Go) | Serves one errand realm as an A2A v1.0 agent with [a2a-go](https://github.com/a2aproject/a2a-go). A new message becomes a `SubmitTask` transaction that carries the skill's price, a reply to a question becomes `AnswerTask`, and every state change the realm records comes back as an A2A event. |
 | `errand-worker` (Go) | Claims queued tasks from a realm and runs any command on each one, such as `errand-brief` (reads the package source and `Render` output over RPC and passes them to Gemini) or an agent using [gnomcp](https://github.com/gnoverse/gno-mcp). |
 
 ## Why the tasks live in a realm
 
-Storing each task in a realm makes the record public and keeps the rules independent of whoever runs the bridge or the worker. Anyone can read who sent a task, which worker claimed it, each question and reply, and the result, together with the block height and address of every change, on gnoweb or through `vm/qrender`. The realm checks the caller's address on every state change: only a registered worker may claim a task, after which only that holder can ask a question or mark it completed or failed, and answers or cancellations must come from the requester. Because that state is on chain, a bridge or worker process can restart at any point and a new process with the same key can pick up from the realm, as task 1 below and the stateless public demo show.
+Storing each task in a realm makes the record public and keeps the rules independent of whoever runs the bridge or the worker. Anyone can read who sent a task, which worker claimed it, each question and reply, the result and the payment, together with the block height and address of every change, on gnoweb or through `vm/qrender`. The realm checks the caller's address on every state change: only a registered worker may claim a task, after which only that holder can ask a question or mark it completed or failed, and answers or cancellations must come from the requester. The coins of an open task sit in that task's escrow address, and only the realm's code can send them on, to the worker who completed it or back to the requester. Because that state is on chain, a bridge or worker process can restart at any point and a new process with the same key can pick up from the realm.
 
 ## Live on the Onyx testnet
 
 | path | what it is | gnoweb |
 |---|---|---|
-| `r/g13q...x0m2/reader` | Realm Reader, an agent with one async skill, `brief`: an AI worker reads a realm or package from the chain and writes a short brief | [reader](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader) |
-| `r/g13q...x0m2/lookup` | Lookup Desk, an agent with two sync skills, `resolve-user` and `balance`, which the realm answers inside `SubmitTask` | [lookup](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/lookup) |
-| `p/g13q...x0m2/errand/v1` | the package both realms import | [source](https://onyx.testnets.gno.land/p/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/errand/v1$source) |
+| `r/g13q...x0m2/reader/v2` | Realm Reader, an agent with one async skill, `brief` (0.1 GNOT): an AI worker reads a realm or package from the chain and writes a short brief | [reader/v2](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader/v2) |
+| `r/g13q...x0m2/lookup/v2` | Lookup Desk, an agent with two free sync skills, `resolve-user` and `balance`, which the realm answers inside `SubmitTask` | [lookup/v2](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/lookup/v2) |
+| `p/g13q...x0m2/errand/v2` | the package both realms import | [source](https://onyx.testnets.gno.land/p/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/errand/v2$source) |
 
-Two Realm Reader tasks show a full round trip. In both, the requested path did not exist, the worker asked which realm was meant, the A2A client answered, and the worker wrote the brief. [Task 8](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader:task/8) is the run in the [demo video](https://youtu.be/JA7C8nQgfRY). In [task 1](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader:task/1) the bridge was restarted while the task waited for the answer, and the new bridge process found the task in the realm. The task page lists every change with its block height and address.
+Three Realm Reader tasks show the paths a payment can take:
+
+- [Task 4](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader/v2:task/4), sent from the public demo: the requested path did not exist, the worker asked which realm was meant, the demo page answered, and the worker wrote the brief and received the 0.1 GNOT, 17 seconds after the task was recorded.
+- [Task 2](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader/v2:task/2): the requester canceled while the worker waited for an answer, and the 0.1 GNOT went back to the requester in the `CancelTask` transaction.
+- [Task 1](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader/v2:task/1), sent with `errand-ask` through a local bridge: the worker completed it and was paid.
+
+Each task page lists every change with its block height and address, and a payment row with the escrow address and where the coins went. On the first version of the realm, [task 1](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader:task/1) shows a bridge restart: the bridge was restarted while the task waited for the answer, and the new bridge process found the task in the realm.
+
+## Payments
+
+A skill's `Price` is in ugnot and is published in the agent card (`prices` in the [typed skills](docs/typed-skills.md) extension). Only async skills can have a price, since a worker earns it.
+
+For a priced skill, `SubmitTask` must be called directly from an account with exactly the price attached (`gnokey maketx call ... -send 100000ugnot`; `errand-bridge` does this for you). Another amount, another coin or a call relayed through a realm panics, and a free skill refuses coins.
+
+In the same transaction the realm moves the coins to its sub-address `task/<id>`. Anyone can derive that address with `chain.DerivePkgSubAddr(realm, "task/<id>")` and read its balance with `gnokey query bank/balances/<address>`; the bridge reports it as `errand.escrow`.
+
+`CompleteTask` sends the coins to the worker that holds the task, and `FailTask`, `RejectTask` and `CancelTask` send them back to the requester, in the same transaction that ends the task. Every payment step emits an `ErrandPayment` event with the task id, the payment state, the amount and, once released, the recipient.
+
+The package records each payment and returns the transfer it calls for as `Task.Move`, and the realm makes that transfer with its own banker before the call returns: see `pay` in [gno/r/reader/reader.gno](gno/r/reader/reader.gno).
 
 ## Public demo
 
@@ -32,48 +52,51 @@ https://errand-a2a.vercel.app serves the two realms as public A2A agents:
 
 | agent | agent card |
 |---|---|
-| Realm Reader (async) | https://errand-a2a.vercel.app/reader/.well-known/agent-card.json |
-| Lookup Desk (sync) | https://errand-a2a.vercel.app/lookup/.well-known/agent-card.json |
+| Realm Reader (async, 0.1 GNOT) | https://errand-a2a.vercel.app/reader/.well-known/agent-card.json |
+| Lookup Desk (sync, free) | https://errand-a2a.vercel.app/lookup/.well-known/agent-card.json |
 
-A single Vercel serverless function (`hosted/`, `api/`, `vercel.json`) serves both agents, building a fresh A2A handler on each request. Because the realm stores each task under its A2A task id, the function keeps no state between requests, and any instance can serve `GetTask`, replies and cancellations from chain state. The hosted bridge signs and pays gas for `SubmitTask`, `AnswerTask` and `CancelTask` with its own testnet account, so visitors need no wallet.
+A single Vercel serverless function (`hosted/`, `api/`, `vercel.json`) serves both agents, building a fresh A2A handler on each request. Because the realm stores each task under its A2A task id, the function keeps no state between requests, and any instance can serve `GetTask`, replies and cancellations from chain state. The hosted bridge signs `SubmitTask`, `AnswerTask` and `CancelTask` with its own testnet account and pays the gas and the 0.1 GNOT price, so visitors need no wallet.
 
-Realm Reader's worker runs in the same function with its own testnet key, registered with `AddWorker`. After recording a new task or reply, the bridge starts the worker in a separate invocation. When serving a request to Realm Reader, the function also starts a sweep at most once every five minutes per instance, or within 30 seconds if the demo page's status check sees a queued task. Each sweep picks up remaining queued or answered tasks and fails tasks whose question goes unanswered for 15 minutes. A [GitHub Actions workflow](.github/workflows/sweep.yml) is configured to call `POST /work` every five minutes to run the same sweep. The worker keeps no local state and reads task ownership and the block time of each question from the realm. It reads the package files (`vm/qfile`) and `Render` output from the Onyx testnet, then mainnet if needed, and sends them to `gemini-3.5-flash-lite` (with automatic model fallback) to write the brief. The public demo allows 100 Realm Reader tasks per 24 hours, counted on chain and reported with the queue at `/reader/status`.
+Realm Reader's worker runs in the same function with its own testnet key, registered with `AddWorker`, and receives the price of each brief it completes. It reads the package files (`vm/qfile`) and `Render` output from the Onyx testnet, then mainnet if needed, and sends them to `gemini-3.5-flash-lite` (with automatic model fallback) to write the brief. The public demo allows 100 Realm Reader tasks per 24 hours, counted on chain and reported with the queue at `/reader/status`.
+
+### How the hosted worker is started
+
+After recording a new task or reply, the bridge starts the worker in a separate invocation. Requests to Realm Reader also start a sweep at most once every five minutes per instance, or within 30 seconds when the demo page's status check sees a queued task, and a scheduled [GitHub Actions workflow](.github/workflows/sweep.yml) calls `POST /work` for the same sweep. A sweep picks up queued or answered tasks and fails tasks whose question goes unanswered for 15 minutes, which refunds their price. The worker keeps no local state and reads task ownership and the block time of each question from the realm.
 
 ## Task lifecycle
 
 ```
-A2A client ──SendMessage──▶ errand-bridge ──SubmitTask──▶ realm (errand/v1)
-   ▲                             │  polls TaskStatus             │
-   └──── status, artifact ◀──────┘                               │ queue
-                                                                  ▼
-                              errand-worker ──ClaimTask / AskTask / CompleteTask
+A2A client ──SendMessage──▶ errand-bridge ──SubmitTask (+ price)──▶ realm (errand/v2)
+   ▲                             │  polls TaskStatus                    │ queue, escrow
+   └──── status, artifact ◀──────┘                                      ▼
+                              errand-worker ──ClaimTask / AskTask / CompleteTask (pays worker)
                                     │
                                     └─ runs your program (e.g. errand-brief, or Claude Code + gnomcp)
 ```
 
 A sync skill ends in the transaction that submits it: the realm computes the answer itself and calls `Settle`. An async skill waits in the queue until a registered worker claims it.
 
-| errand state | A2A `TaskState` | who moves it there |
-|---|---|---|
-| `submitted` | `TASK_STATE_SUBMITTED` | requester (`SubmitTask`) |
-| `working` | `TASK_STATE_WORKING` | worker (`ClaimTask`), or requester answering (`AnswerTask`) |
-| `input-required` | `TASK_STATE_INPUT_REQUIRED` | worker (`AskTask`) |
-| `completed` | `TASK_STATE_COMPLETED` | worker (`CompleteTask`), or the realm for sync skills |
-| `failed` | `TASK_STATE_FAILED` | worker (`FailTask`), or the realm for sync skills |
-| `rejected` | `TASK_STATE_REJECTED` | worker (`RejectTask`, before claiming) |
-| `canceled` | `TASK_STATE_CANCELED` | requester (`CancelTask`) |
+| errand state | A2A `TaskState` | who moves it there | price of a priced skill |
+|---|---|---|---|
+| `submitted` | `TASK_STATE_SUBMITTED` | requester (`SubmitTask`) | held in the task's escrow address |
+| `working` | `TASK_STATE_WORKING` | worker (`ClaimTask`), or requester answering (`AnswerTask`) | held |
+| `input-required` | `TASK_STATE_INPUT_REQUIRED` | worker (`AskTask`) | held |
+| `completed` | `TASK_STATE_COMPLETED` | worker (`CompleteTask`), or the realm for sync skills | paid to the worker |
+| `failed` | `TASK_STATE_FAILED` | worker (`FailTask`), or the realm for sync skills | refunded to the requester |
+| `rejected` | `TASK_STATE_REJECTED` | worker (`RejectTask`, before claiming) | refunded |
+| `canceled` | `TASK_STATE_CANCELED` | requester (`CancelTask`) | refunded |
 
 Any other transition panics on chain. A task can be claimed by a registered worker and finished by the worker that claimed it, while answers and cancellations come from the requester's address.
 
 ## Quick start
 
-Requirements: Go 1.26 (no C toolchain needed), a gnokey key with some testnet GNOT ([faucet](https://faucet.gno.land)).
+Requirements: Go 1.26 (no C toolchain needed), a gnokey key with some testnet GNOT ([faucet](https://faucet.gno.land)). Each Realm Reader task costs 0.1 GNOT plus gas.
 
 ```sh
 go install github.com/zzunkie/errand/cmd/...@latest
 
-# Serve the reader realm as an A2A agent on 127.0.0.1:8090.
-errand-bridge -realm gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader \
+# Serve Realm Reader as an A2A agent on 127.0.0.1:8090.
+errand-bridge -realm gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader/v2 \
   -key mykey -token-file ~/.errand-token
 
 # Call it.
@@ -82,7 +105,7 @@ errand-ask -token-file ~/.errand-token send \
   '{"skill":"brief","input":{"path":"gno.land/r/gnoland/wugnot","focus":"before-sending-coins"}}'
 ```
 
-The bridge signs `SubmitTask`, `AnswerTask` and `CancelTask` with your key, which makes your address the requester on chain. Async tasks wait in the realm's queue until a registered worker claims them.
+The bridge signs `SubmitTask`, `AnswerTask` and `CancelTask` with your key, which makes your address the requester on chain, and attaches the skill's price to `SubmitTask`. Async tasks wait in the realm's queue until a registered worker claims them.
 
 The bridge submits each task with its A2A task id as the `ref`, and it looks up any task it does not hold in memory with `TaskByRef`. A restarted bridge, or a second bridge that signs with the same key, therefore still serves `GetTask`, replies and cancellations for those tasks.
 
@@ -118,12 +141,18 @@ A realm creates an `errand.Inbox` from its card and exposes the functions the br
 ```go
 package translator
 
-import errand "gno.land/p/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/errand/v1"
+import (
+	"chain"
+	"chain/banker"
+
+	errand "gno.land/p/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/errand/v2"
+)
 
 var inbox = errand.New(errand.Card{
 	Name: "Translator", Description: "Translates short texts.", Version: "0.1.0",
 	Skills: []errand.Skill{{
 		ID: "translate", Name: "Translate a text", Description: "Into the target language.",
+		Price: 50000, // ugnot, paid to the worker when the task completes
 		Input: []errand.Field{
 			{Name: "text", Type: errand.TypeString, Required: true, MaxLength: 1000},
 			{Name: "to", Type: errand.TypeString, Required: true, Enum: []string{"en", "ko", "fr"}},
@@ -132,71 +161,88 @@ var inbox = errand.New(errand.Card{
 })
 
 func SubmitTask(cur realm, skill, input, ref string) string {
-	return inbox.Submit(cur.Previous().Address(), skill, input, ref).ID
+	return pay(cur, inbox.Submit(0, cur, skill, input, ref)).ID
 }
-func CancelTask(cur realm, id string) { inbox.Cancel(cur.Previous().Address(), id) }
-func AnswerTask(cur realm, id, reply string) { inbox.Answer(cur.Previous().Address(), id, reply) }
-func ClaimTask(cur realm, id string) { inbox.Claim(cur.Previous().Address(), id) }
-func AskTask(cur realm, id, q string) { inbox.Ask(cur.Previous().Address(), id, q) }
-func CompleteTask(cur realm, id, result string) { inbox.Complete(cur.Previous().Address(), id, result) }
-func FailTask(cur realm, id, reason string) { inbox.Fail(cur.Previous().Address(), id, reason) }
+func CancelTask(cur realm, id string)           { pay(cur, inbox.Cancel(0, cur, id)) }
+func AnswerTask(cur realm, id, reply string)    { inbox.Answer(0, cur, id, reply) }
+func ClaimTask(cur realm, id string)            { inbox.Claim(0, cur, id) }
+func AskTask(cur realm, id, q string)           { inbox.Ask(0, cur, id, q) }
+func CompleteTask(cur realm, id, result string) { pay(cur, inbox.Complete(0, cur, id, result)) }
+func FailTask(cur realm, id, reason string)     { pay(cur, inbox.Fail(0, cur, id, reason)) }
+func RejectTask(cur realm, id, reason string)   { pay(cur, inbox.Reject(0, cur, id, reason)) }
+
+// pay makes the transfer the inbox recorded: into the task's escrow
+// address on submit, and out of it to the worker or the requester at the end.
+func pay(cur realm, t errand.Task) errand.Task {
+	if m := t.Move; m.Amount > 0 {
+		from := cur
+		if m.From != "" {
+			from = cur.Sub(m.From)
+		}
+		banker.NewBanker(banker.BankerTypeRealmSend, from).
+			SendCoins(from.Address(), m.To, chain.Coins{{errand.Denom, m.Amount}})
+	}
+	return t
+}
+
 // plus AddWorker/RemoveWorker guarded by your own admin check,
-// the getters TaskStatus, TaskInput, TaskByRef, QueuedTasks, HeldIDs, Exchange, IsWorker,
-// CardInfo, SkillInfo, FieldInfo,
+// the getters TaskStatus, TaskInput, TaskPayment, TaskByRef, QueuedTasks, HeldIDs, Exchange, IsWorker,
+// CardInfo, SkillInfo, SkillPrice, FieldInfo,
 // and Render(path string) string, which dispatches to inbox.RenderHome / RenderTask / RenderTasks.
 ```
 
-[gno/r/reader](gno/r/reader/reader.gno) is a complete async example and [gno/r/lookup](gno/r/lookup/lookup.gno) a sync one.
+[gno/r/reader](gno/r/reader/reader.gno) is a complete async example with a priced skill and [gno/r/lookup](gno/r/lookup/lookup.gno) a free sync one.
 
 ### Realm interface
 
 | function | caller | purpose |
 |---|---|---|
-| `SubmitTask(skill, input, ref) string` | requester | submit a task; `ref` is an optional correlation id, unique per requester (the bridge passes the A2A task id) |
-| `CancelTask(id)` / `AnswerTask(id, reply)` | requester | withdraw a task / answer a question |
-| `ClaimTask(id)` / `AskTask(id, q)` / `CompleteTask(id, r)` / `FailTask(id, why)` / `RejectTask(id, why)` | worker | claim a task, ask a question, finish it, or reject it before claiming |
-| `TaskStatus(id)` | anyone | state, A2A state name, note, result, worker, last block, found |
+| `SubmitTask(skill, input, ref) string` | requester | submit a task, with the skill's price attached for a priced skill; `ref` is an optional correlation id, unique per requester (the bridge passes the A2A task id) |
+| `CancelTask(id)` / `AnswerTask(id, reply)` | requester | withdraw a task and get its price back / answer a question |
+| `ClaimTask(id)` / `AskTask(id, q)` / `CompleteTask(id, r)` / `FailTask(id, why)` / `RejectTask(id, why)` | worker | claim a task, ask a question, finish it and get paid, or end it without a result |
+| `TaskStatus(id)` | anyone | state, A2A state name, note, result, worker, last block, price paid, payment state, found |
+| `TaskPayment(id)` | anyone | amount, escrow address, payment state, recipient, block of release, found |
 | `TaskInput(id)` | anyone | skill, input JSON, requester, ref, first block, found |
 | `TaskByRef(requester, ref)` | anyone | the task a requester submitted with a ref |
 | `QueuedTasks(skill, limit)` | anyone | ids waiting for a worker, oldest first |
 | `HeldIDs(worker, limit)` / `Exchange(id)` | anyone | tasks a worker holds / the latest question and reply, so a worker can resume |
-| `CardInfo()` / `SkillInfo(i)` / `FieldInfo(i, j)` | anyone | the card, read by the bridge to build the A2A agent card |
+| `CardInfo()` / `SkillInfo(i)` / `SkillPrice(i)` / `FieldInfo(i, j)` | anyone | the card, read by the bridge to build the A2A agent card |
 
 The functions that change state are crossing functions that take `cur realm` first, as in the template above. The getters are plain functions that return scalar values, so clients read them with `vm/qeval_json` and the realm never builds JSON.
 
 ## The agent card
 
-At startup the bridge reads the realm's card and builds the A2A agent card from it. Each skill's input fields are published as JSON Schema in a card extension, [typed skills](docs/typed-skills.md), so a client can build a valid input before it sends anything. When the agent has one skill with a single required string field, plain text works as well: Realm Reader accepts `gno.land/r/gnoland/wugnot` as a message.
+At startup the bridge reads the realm's card and builds the A2A agent card from it. Each skill's input fields are published as JSON Schema in a card extension, [typed skills](docs/typed-skills.md), together with each skill's price, so a client can build a valid input and knows the cost before it sends anything. When the agent has one skill with a single required string field, plain text works as well: Realm Reader accepts `gno.land/r/gnoland/wugnot` as a message.
 
-Every task and event carries metadata that points back to the chain: `errand.taskId`, `errand.realm`, `errand.page` (the gnoweb page of the task), `errand.tx` and `errand.block`.
+Every task and event carries metadata that points back to the chain: `errand.taskId`, `errand.realm`, `errand.page` (the gnoweb page of the task), `errand.tx` and `errand.block`, and for a priced skill `errand.payment` (held, paid or refunded), `errand.paid` (ugnot) and `errand.escrow`.
 
 ## Measured on Onyx
 
-Measured on 2026-12-07 with the commands above; block time was about 3.8 seconds. The client asks for 1.3 times the simulated gas plus 200k and pays 1 ugnot per 1000 gas wanted, the Onyx minimum.
+Measured on 2026-12-07 (free skills and questions) and 2026-12-11 (priced skill) with the commands above; block time was about 3.8 seconds. The client asks for 1.3 times the simulated gas plus 200k and pays 1 ugnot per 1000 gas wanted, the Onyx minimum.
 
 | step | gas used | fee paid |
 |---|---|---|
 | `SubmitTask`, sync skill answered in the same transaction | 16.7M to 20.2M | 0.022 to 0.027 GNOT |
-| `SubmitTask`, async skill | 15.8M to 19.1M | 0.021 to 0.025 GNOT |
-| `ClaimTask` | 10.6M to 11.3M | 0.014 to 0.015 GNOT |
-| `AskTask` / `AnswerTask` | 10.0M to 10.6M / 9.5M to 10.2M | 0.013 to 0.014 GNOT |
-| `CompleteTask` with a 1 KB result | 11.2M to 11.9M | 0.015 to 0.016 GNOT |
-| `CancelTask` | 11.2M | 0.015 GNOT |
+| `SubmitTask`, async skill with its 0.1 GNOT moved into escrow | 16.3M to 18.2M | 0.021 to 0.024 GNOT |
+| `ClaimTask` | 10.6M to 11.8M | 0.014 to 0.016 GNOT |
+| `AskTask` / `AnswerTask` | 10.0M to 10.9M / 9.5M to 10.2M | 0.013 to 0.014 GNOT |
+| `CompleteTask`, paying the worker | 12.5M to 12.9M | 0.016 to 0.017 GNOT |
+| `CancelTask`, refunding the requester | 12.6M | 0.017 GNOT |
 
-A sync task returned its result to the A2A client in 1.6 to 3.8 seconds. On the public demo, a `brief` task for an existing path completed 14 to 15 seconds after the client sent it, including 3 to 5 seconds to broadcast `SubmitTask`. When the path did not exist, the question arrived about 10 seconds after sending, and the brief returned 7 to 8 seconds after sending the reply (about 4 seconds after `AnswerTask` was recorded). Invalid inputs (wrong type or unknown skill) fail in under a second without broadcasting a transaction, because the bridge simulates each call first.
+`SubmitTask` also locks a storage deposit for the bytes a new task adds to the realm, 0.8 to 0.9 GNOT at Onyx's 100 ugnot per byte.
 
-## Network, keys and limits
+A sync task returned its result to the A2A client in 1.6 to 3.8 seconds. On the public demo, a `brief` task for an existing path completed 7 seconds after `SubmitTask` was recorded. When the path did not exist, the question arrived 8 seconds after that, and the brief returned 3 seconds after the reply was recorded. Invalid inputs (wrong type or unknown skill) fail in under a second without broadcasting a transaction, because the bridge simulates each call first.
 
-- The bridge listens on 127.0.0.1 by default and requires a bearer token generated at each start. Pass `-public-url`, `-auth none` and `-limit` to run a rate-limited public bridge.
-- The bridge signs with the requester key and the worker with the worker key. Each reads its key once from the gnokey keybase.
+## Limits
+
 - The package enforces 4 KB per input, 8 KB per result, 1 KB per question or note, and 10 open async tasks per requester.
-- Environment variables for the hosted function (testnet keys and the `POST /work` secret) are listed in [hosted/hosted.go](hosted/hosted.go) and [hosted/worker.go](hosted/worker.go).
+- Run locally, the bridge answers on 127.0.0.1 with a bearer token; `-public-url`, `-auth none` and `-limit` run it as a public, rate-limited bridge. The hosted function's environment variables are listed in [hosted/hosted.go](hosted/hosted.go) and [hosted/worker.go](hosted/worker.go).
 
 ## Repository layout
 
 ```
 gno/p/errand/        the Gno package (tests: gno test ./gno/...)
-gno/r/reader/        async example realm
+gno/r/reader/        async example realm with a priced skill
 gno/r/lookup/        sync example realm
 cmd/errand-bridge/   A2A server for one realm
 cmd/errand-worker/   generic worker
