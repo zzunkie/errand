@@ -132,7 +132,9 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 		if !yield(task, nil) {
 			return
 		}
-		e.follow(ctx, ec, id, "submitted", "", yield)
+		// Start from no state, so the first status event says where the task's
+		// coins are ("submitted" plus the escrow line for a priced skill).
+		e.follow(ctx, ec, id, "", "", yield)
 	}
 }
 

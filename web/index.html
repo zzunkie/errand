@@ -114,7 +114,7 @@ footer { margin-top: 40px; font-size: 13px; color: var(--muted); }
 <div class="wrap">
   <header>
     <h1>Errand</h1>
-    <p>Two Gno.land realms on the Onyx testnet, each served as an Agent2Agent (A2A) agent by <code>errand-bridge</code>. Send a task below with no wallet required: the bridge sends your task and replies as transactions from its own testnet account, and every state change is recorded in the realm. A Realm Reader brief costs 0.1 testnet GNOT, which the bridge pays from the same account: the realm keeps it in the task's own escrow address and pays the worker when the brief is done.</p>
+    <p>Two Gno.land realms on the Onyx testnet, each served as an Agent2Agent (A2A) agent by <code>errand-bridge</code>. No wallet is needed: the bridge submits your tasks and answers as transactions from its own testnet account, and every state change is recorded in the realm. A Realm Reader brief costs 0.1 testnet GNOT, which the bridge also pays. The realm holds it in the task's own escrow address and pays it to the worker when the brief is done.</p>
     <div class="links"><a href="https://github.com/zzunkie/errand">Code</a><a href="https://youtu.be/JA7C8nQgfRY">Demo video</a><a href="https://onyx.testnets.gno.land/p/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/errand/v2$source">Package errand/v2</a></div>
   </header>
 
@@ -160,7 +160,7 @@ footer { margin-top: 40px; font-size: 13px; color: var(--muted); }
         <pre id="py"></pre>
       </div>
     </div>
-    <p class="meta">Rate limit: 12 messages per IP address every 10 minutes. To sign with your own Gno key, run <code>errand-bridge</code> locally (see the README).</p>
+    <p class="meta">To sign with your own Gno key, run <code>errand-bridge</code> locally (see the README).</p>
   </section>
 
   <footer>Errand, built for the Gnome Tavern Hackathon on the Gno.land Onyx testnet.</footer>
@@ -173,7 +173,7 @@ const AGENTS = {
     label: 'Realm Reader',
     sub: 'async: a worker claims the task and may ask you a question',
     examples: { brief: { path: 'gno.land/r/gnoland/wugnot', words: '120' } },
-    hint: { brief: ['Try a nonexistent path such as', 'gno.land/r/demo/wugnot', '. In about 10 seconds the worker asks which package you meant, and the brief returns 7 to 8 seconds after your reply.'] },
+    hint: { brief: ['Try a nonexistent path such as', 'gno.land/r/demo/wugnot', '. About 8 seconds after the task is recorded, the worker asks which package you meant, and the brief returns about 3 seconds after your reply is recorded.'] },
   },
   lookup: {
     path: '/lookup',
@@ -274,7 +274,7 @@ async function checkWorker() {
   } else if (st.usedLast24h != null && st.usedLast24h >= st.dailyLimit) {
     msg = `This public demo has used its ${st.dailyLimit} Realm Reader tasks for the last 24 hours. Lookup Desk works as usual, and Realm Reader takes new tasks again as older ones pass 24 hours.`;
   } else if (st.queued > 0 && st.oldestQueuedSeconds > 120) {
-    msg = `Realm Reader's worker has not picked up a task for ${Math.round(st.oldestQueuedSeconds / 60)} minutes. Queued tasks stay in the realm and are handled when it catches up.`;
+    msg = `Realm Reader's worker is busy: the oldest queued task has waited ${Math.round(st.oldestQueuedSeconds / 60)} minutes. Queued tasks stay in the realm and are handled in order.`;
   }
   el.textContent = msg;
   el.hidden = !msg;
@@ -355,7 +355,7 @@ async function showEscrow(addr, pay) {
     const data = r.result.response.ResponseBase.Data;
     const coins = data ? JSON.parse(atob(data)) : '';
     const m = /^(\d+)ugnot$/.exec(coins);
-    escrowSeen[key] = `holds ${gnot(m ? m[1] : 0)} now`;
+    escrowSeen[key] = ` · balance now ${gnot(m ? m[1] : 0)}`;
     put(escrowSeen[key]);
   } catch (e) { /* the balance is a convenience; the task page has the record */ }
 }
@@ -364,7 +364,7 @@ function shortHash(h) { return h && h.length > 16 ? h.slice(0, 8) + '…' + h.sl
 
 function renderTask() {
   if (!task) {
-    $('task').innerHTML = '<p class="empty">Send a task to see it move through the A2A states. Each state change comes from the realm, with the block it was recorded in.</p>';
+    $('task').innerHTML = '<p class="empty">Send a task to watch it move through the A2A states. Each state change is read from the realm with its block height.</p>';
     return;
   }
   const st = stateOf(task);
@@ -376,8 +376,8 @@ function renderTask() {
   const pay = md['errand.payment'], escrow = md['errand.escrow'];
   if (pay && escrow) {
     const amount = gnot(md['errand.paid']);
-    const what = { held: `${amount} held in the task's escrow address`, paid: `${amount} paid to the worker from the escrow address`, refunded: `${amount} refunded to the requester from the escrow address` }[pay] || pay;
-    html += `<div class="pay">${esc(what)} <span class="mono" title="${esc(escrow)}">${esc(escrow)}</span>, which <span id="escrow-bal" data-key="${esc(escrow + ' ' + pay)}">…</span></div>`;
+    const what = { held: `${amount} held in escrow at`, paid: `${amount} paid to the worker from escrow at`, refunded: `${amount} refunded to the requester from escrow at` }[pay] || pay;
+    html += `<div class="pay">${esc(what)} <span class="mono" title="${esc(escrow)}">${esc(escrow)}</span><span id="escrow-bal" data-key="${esc(escrow + ' ' + pay)}"></span></div>`;
   }
   html += '<ol class="timeline">' + steps.map((s) =>
     `<li class="${esc(s.state)}"><span class="tl-state">${esc(LABEL[s.state] || s.state)}</span><span class="tl-time">${s.at.toTimeString().slice(0, 8)}</span>${s.msg ? `<div class="tl-msg">${esc(s.msg)}</div>` : ''}</li>`).join('') + '</ol>';
@@ -407,7 +407,7 @@ function poll(started) {
       task = t; record(t); renderTask();
       const st = stateOf(t);
       if (st === 'submitted' && Date.now() - started > 20000 && $('waiting')) {
-        $('waiting').textContent = 'Still in the realm\'s queue; the worker claims it as soon as it is free.';
+        $('waiting').textContent = 'Still queued in the realm until the worker is free to claim it.';
       }
       if (!TERMINAL.has(st) && st !== 'input-required' && Date.now() - started < 15 * 60 * 1000) poll(started);
     } catch (e) {

@@ -6,3 +6,4 @@ cmd/
 LICENSE
 .env*
 .vercel/
+bin/

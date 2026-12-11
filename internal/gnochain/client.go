@@ -279,9 +279,13 @@ func (c *Client) simulate(tx *std.Tx) (*abci.ResponseDeliverTx, error) {
 
 func (c *Client) query(path string, data []byte) ([]byte, error) {
 	res, err := c.rpc.ABCIQuery(context.Background(), path, data)
-	if err != nil {
-		// Queries are read-only: try once more after a network hiccup.
-		time.Sleep(300 * time.Millisecond)
+	// Queries are read-only, so retry through short RPC outages such as the
+	// load balancer's occasional 502s.
+	for _, wait := range []time.Duration{300 * time.Millisecond, time.Second, 2 * time.Second} {
+		if err == nil {
+			break
+		}
+		time.Sleep(wait)
 		res, err = c.rpc.ABCIQuery(context.Background(), path, data)
 	}
 	if err != nil {

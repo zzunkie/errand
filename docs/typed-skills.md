@@ -2,7 +2,7 @@
 
 URI: `https://github.com/zzunkie/errand/blob/main/docs/typed-skills.md`
 
-Standard A2A skills describe their input only with media types (`inputModes`) and free-text examples. In an errand realm each skill also declares typed input fields, and the realm checks every submitted input against them on chain. This extension publishes those fields in the agent card as JSON Schema, so a client or an LLM can build a valid input before it sends a message.
+Standard A2A skills describe their input only with media types (`inputModes`) and free-text examples. In an errand realm each skill also declares typed input fields and, optionally, a price in ugnot, and the realm enforces both on chain. This extension publishes the fields as JSON Schema in the agent card, together with each skill's mode and price, so clients and LLMs can build a valid input and know the cost before sending a message.
 
 ## Location in the agent card
 
@@ -58,8 +58,8 @@ Send a data part (A2A v1.0 JSON shown) with the skill id and the input object:
 { "data": { "skill": "brief", "input": { "path": "gno.land/r/gnoland/wugnot", "focus": "how-to-call" } } }
 ```
 
-The bridge also accepts the input fields at the top level of the data part with `skill` beside them, the same JSON in a text part, and `skill` in the message metadata. When the agent has one skill and it has a single required string field, a plain text message fills that field.
+The bridge also accepts the input fields at the top level of the data part with `skill` beside them, the same JSON in a text part, and `skill` in the message metadata. If the chosen skill (the only skill, or the one named in the metadata) has a single required string field, a plain text message fills that field.
 
 ## On-chain checks and simulation
 
-The realm applies the same rules on chain, plus checks JSON Schema cannot express, such as the bech32 checksum of an address. The bridge simulates `SubmitTask` before broadcasting it. If the realm refuses the input, the A2A task ends in `TASK_STATE_REJECTED` with the realm's message, for example `errand: input field words must be between 50 and 400`, and no transaction is broadcast.
+The realm applies the same rules on chain, along with checks that JSON Schema cannot express, such as the bech32 checksum of an address. The bridge simulates `SubmitTask` before broadcasting it. If the realm refuses the input, the A2A task ends in `TASK_STATE_REJECTED` with the realm's message (for example `the realm refused the task: errand: input field words must be between 50 and 400`), and no transaction is broadcast.
