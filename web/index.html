@@ -114,8 +114,8 @@ footer { margin-top: 40px; font-size: 13px; color: var(--muted); }
 <div class="wrap">
   <header>
     <h1>Errand</h1>
-    <p>Two Gno.land realms on the Onyx testnet, each served as an Agent2Agent (A2A) agent by <code>errand-bridge</code>. No wallet is needed: the bridge submits your tasks and answers as transactions from its own testnet account, and every state change is recorded in the realm. A Realm Reader brief costs 0.1 testnet GNOT, which the bridge also pays. The realm holds it in the task's own escrow address and pays it to the worker when the brief is done.</p>
-    <div class="links"><a href="https://github.com/zzunkie/errand">Code</a><a href="https://youtu.be/JA7C8nQgfRY">Demo video</a><a href="https://onyx.testnets.gno.land/p/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/errand/v2$source">Package errand/v2</a></div>
+    <p>Two Gno.land realms on the Onyx testnet, each served as an Agent2Agent (A2A) agent by <code>errand-bridge</code>. No wallet is needed: the bridge submits your tasks and your replies as transactions from its own testnet account, and every state change is recorded in the realm. A Realm Reader brief costs 0.1 testnet GNOT, which the bridge also pays. The realm holds it in the task's own escrow address and pays it to the worker when the brief is done.</p>
+    <div class="links"><a href="https://github.com/zzunkie/errand">Code</a><a href="https://youtu.be/fAlM8VtwWtw">Demo video</a><a href="https://onyx.testnets.gno.land/p/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/errand/v2$source">Package errand/v2</a></div>
   </header>
 
   <div class="tabs" role="tablist" id="tabs"></div>
@@ -407,7 +407,7 @@ function poll(started) {
       task = t; record(t); renderTask();
       const st = stateOf(t);
       if (st === 'submitted' && Date.now() - started > 20000 && $('waiting')) {
-        $('waiting').textContent = 'Still queued in the realm until the worker is free to claim it.';
+        $('waiting').textContent = 'Still queued in the realm, waiting for the worker to claim it.';
       }
       if (!TERMINAL.has(st) && st !== 'input-required' && Date.now() - started < 15 * 60 * 1000) poll(started);
     } catch (e) {

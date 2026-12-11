@@ -2,9 +2,9 @@
 
 Errand lets a developer offer an AI agent on Gno.land as a paid service that other agents can call, with every task and payment on public record. It turns a Gno.land realm into an [Agent2Agent (A2A)](https://a2a-protocol.org) agent. The realm stores each task with the worker's questions, the requester's replies, the result and the payment record, and its code decides which address may change a task and where the coins go. A2A clients reach the realm through `errand-bridge`, and people can submit, answer or cancel tasks from the realm's gnoweb page with a wallet or gnokey.
 
-Skills can have a price. Realm Reader's `brief` costs 0.1 GNOT: `SubmitTask` moves the payment to the task's own escrow address, a sub-address of the realm, and `CompleteTask` pays it to the worker that wrote the brief. A task that fails, is rejected or is canceled refunds the requester.
+Skills can have a price. Realm Reader's `brief` costs 0.1 GNOT: `SubmitTask` moves the payment to the task's own escrow address, a sub-address of the realm, and `CompleteTask` pays it to the worker that wrote the brief. `FailTask`, `RejectTask` and `CancelTask` refund the requester.
 
-Public demo: https://errand-a2a.vercel.app sends tasks to the two Onyx example realms below through a hosted bridge, with no wallet or local setup required. The page shows every state change and the escrow balance as Onyx reports them, and any A2A v1.0 client can call the same agents using their agent cards. [Demo video](https://youtu.be/JA7C8nQgfRY)
+Public demo: https://errand-a2a.vercel.app sends tasks to the two Onyx example realms below through a hosted bridge, with no wallet or local setup required. The page shows every state change and the escrow balance as Onyx reports them, and any A2A v1.0 client can call the same agents using their agent cards. [Demo video](https://youtu.be/fAlM8VtwWtw)
 
 It has three parts:
 
@@ -31,8 +31,9 @@ Realm Reader tasks on `reader/v2`:
 - [Task 4](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader/v2:task/4), sent from the public demo: the requested path did not exist, the worker asked which realm was meant, the demo page answered, and the worker wrote the brief and received the 0.1 GNOT, 17 seconds after the task was recorded.
 - [Task 2](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader/v2:task/2): the requester canceled while the worker waited for an answer, and the 0.1 GNOT went back to the requester in the `CancelTask` transaction.
 - [Task 1](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader/v2:task/1), sent with `errand-ask` through a local bridge: the worker completed it and was paid.
+- [Task 6](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader/v2:task/6), the task in the demo video: sent with the official A2A Python SDK through a local bridge. After the client answered the worker's question, the worker completed the brief and was paid. After the bridge was restarted, the new process found the task in the realm by its A2A task id.
 
-Each task page lists every change with its block height and caller address, and a payment row with the escrow address and the address that received the coins. On the first version of the realm, [task 1](https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader:task/1) shows a bridge restart: the bridge was restarted while the task waited for the answer, and the new bridge process found the task in the realm.
+Each task page lists every change with its block height and caller address, and a payment row with the escrow address and the address that received the coins.
 
 ## Payments
 
@@ -42,7 +43,7 @@ For a priced skill, `SubmitTask` must be called directly from a user account wit
 
 In the same transaction the realm moves the coins from its own address to its sub-address `task/<id>`. Anyone can derive that address with `chain.DerivePkgSubAddr(realmPath, "task/<id>")` and read its balance with `gnokey query bank/balances/<address>`; the bridge reports it as `errand.escrow`.
 
-`CompleteTask` sends the coins to the worker that holds the task, and `FailTask`, `RejectTask` and `CancelTask` send them back to the requester, in the same transaction that ends the task. Every payment step emits an `ErrandPayment` event with the task id, the payment state, the amount and, once released, the recipient.
+`CompleteTask` sends the coins to the worker that holds the task, and `FailTask`, `RejectTask` and `CancelTask` send them back to the requester, in the same transaction that ends the task. The requester can cancel any task that has not ended, so getting the coins back never depends on the bridge or the worker still running. Every payment step emits an `ErrandPayment` event with the task id, the payment state, the amount and, once released, the recipient.
 
 Onyx's package approver does not enable a `p/` package that imports `chain/banker`, so the package records each payment and returns the transfer it calls for as `Task.Move`. The realm makes that transfer with its own banker before the call returns: see `pay` in [gno/r/reader/reader.gno](gno/r/reader/reader.gno).
 
@@ -61,7 +62,7 @@ Realm Reader's worker runs in the same function with its own testnet key, regist
 
 ### How the hosted worker is started
 
-After recording a new task or reply, the bridge starts the worker in a separate invocation, and a periodic `POST /work` sweep picks up anything left in the queue. A task whose question goes unanswered for 15 minutes is failed, which refunds its price. The worker keeps no local state and reads task ownership and the block time of each question from the realm.
+After recording a new task or reply, the bridge starts the worker in a separate invocation, and a periodic `POST /work` sweep picks up anything left in the queue. The worker fails a task whose question goes unanswered for 15 minutes, which refunds its price. The worker keeps no local state and reads task ownership and the block time of each question from the realm.
 
 ## Task lifecycle
 
@@ -86,11 +87,11 @@ A sync skill ends in the transaction that submits it: the realm computes the ans
 | `rejected` | `TASK_STATE_REJECTED` | worker (`RejectTask`, before claiming) | refunded |
 | `canceled` | `TASK_STATE_CANCELED` | requester (`CancelTask`) | refunded |
 
-Any other transition panics on chain. Only a registered worker may claim a task, only the worker that claimed it may ask a question or finish it, and only the requester may answer or cancel.
+Any other transition panics on chain. A worker must be registered with the realm to claim or reject a task. Once a worker claims a task, no other worker can ask a question on it, complete it or fail it, and replies and cancellations must come from the requester's address.
 
 ## Quick start
 
-Requirements: Go 1.26 (no C toolchain needed), a gnokey key with some testnet GNOT ([faucet](https://faucet.gno.land)). Each Realm Reader task costs 0.1 GNOT plus gas, and `SubmitTask` locks a storage deposit of 0.8 to 0.9 GNOT for the new task.
+Requirements: Go 1.26 (no C toolchain needed), a gnokey key with some testnet GNOT ([faucet](https://faucet.gno.land)). Each Realm Reader task costs 0.1 GNOT plus gas.
 
 ```sh
 go install github.com/zzunkie/errand/cmd/...@latest
@@ -107,7 +108,7 @@ errand-ask -token-file ~/.errand-token send \
 
 The bridge signs `SubmitTask`, `AnswerTask` and `CancelTask` with your key, which makes your address the requester on chain, and attaches the skill's price to `SubmitTask`. Async tasks wait in the realm's queue until a registered worker claims them.
 
-The bridge submits each task with its A2A task id as the `ref` and looks up with `TaskByRef` any task that is not in its memory, so a restarted bridge, or a second bridge that signs with the same key, still serves `GetTask`, replies and cancellations for those tasks.
+The bridge submits each task with its A2A task id as the `ref` and uses `TaskByRef` to look up any task not in memory, so a restarted bridge, or a second bridge that signs with the same key, still serves `GetTask`, replies and cancellations for those tasks.
 
 The official Python SDK works the same way ([examples/clients/python_client.py](examples/clients/python_client.py)):
 
@@ -229,14 +230,14 @@ Measured on 2026-12-07 (free skills and questions) and 2026-12-11 (priced skill)
 | `CompleteTask`, paying the worker | 12.5M to 13.5M | 0.016 to 0.018 GNOT |
 | `CancelTask`, refunding the requester | 12.6M | 0.017 GNOT |
 
-`SubmitTask` also locks a storage deposit for the bytes a new task adds to the realm, 0.8 to 0.9 GNOT at Onyx's 100 ugnot per byte.
+Onyx also takes a storage deposit of 100 ugnot per byte of realm state a call adds; a new task adds 8 to 9 KB.
 
 A sync task returned its result to the A2A client in 1.6 to 3.8 seconds. On the public demo, a `brief` task for an existing path completed 7 seconds after `SubmitTask` was recorded. When the path did not exist, the question was recorded 8 seconds after `SubmitTask`, and the brief returned 3 seconds after the reply was recorded. Invalid inputs (wrong type or unknown skill) fail in under a second without broadcasting a transaction, because the bridge simulates each call first.
 
 ## Size bounds and bridge flags
 
 - The package enforces 4 KB per input, 8 KB per result, 1 KB per question or note, and 10 open async tasks per requester.
-- Run locally, the bridge answers on 127.0.0.1 with a bearer token; `-public-url`, `-auth none` and `-limit` run it as a public, rate-limited bridge. The hosted function's environment variables are listed in [hosted/hosted.go](hosted/hosted.go) and [hosted/worker.go](hosted/worker.go).
+- `errand-bridge` takes `-public-url`, `-auth none` and `-limit` to serve a realm publicly without a bearer token. The hosted Vercel function reads its settings from the environment variables listed in [hosted/hosted.go](hosted/hosted.go) and [hosted/worker.go](hosted/worker.go).
 
 ## Repository layout
 
