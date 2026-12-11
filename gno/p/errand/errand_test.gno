@@ -55,15 +55,15 @@ func newInbox() *Inbox {
 
 func TestHappyPath(t *testing.T) {
 	in := newInbox()
-	task := in.Submit(alice, "brief", `{"path":"gno.land/r/demo/x"}`, "msg-1")
+	task := in.submit(alice, "brief", `{"path":"gno.land/r/demo/x"}`, "msg-1")
 	uassert.Equal(t, "1", task.ID)
 	uassert.Equal(t, string(StateSubmitted), string(task.State))
 	uassert.Equal(t, 1, len(in.Queue("", 10)))
 
-	in.Claim(bob, task.ID)
+	in.claim(bob, task.ID)
 	uassert.Equal(t, 0, len(in.Queue("", 10)))
 
-	done := in.Complete(bob, task.ID, "a brief")
+	done := in.complete(bob, task.ID, "a brief")
 	uassert.Equal(t, string(StateCompleted), string(done.State))
 	uassert.Equal(t, "a brief", done.Result)
 	uassert.Equal(t, bob.String(), done.Worker.String())
@@ -73,81 +73,81 @@ func TestHappyPath(t *testing.T) {
 
 func TestInputRequiredRoundTrip(t *testing.T) {
 	in := newInbox()
-	id := in.Submit(alice, "brief", `{"path":"gno.land/r/demo/x"}`, "").ID
-	in.Claim(bob, id)
-	in.Ask(bob, id, "which function?")
+	id := in.submit(alice, "brief", `{"path":"gno.land/r/demo/x"}`, "").ID
+	in.claim(bob, id)
+	in.ask(bob, id, "which function?")
 	uassert.PanicsWithMessage(t, cur, "errand: task 1 cannot go from input-required to completed", func() {
-		in.Complete(bob, id, "too early")
+		in.complete(bob, id, "too early")
 	})
 	uassert.PanicsWithMessage(t, cur, "errand: only the requester of task 1 can do this", func() {
-		in.Answer(carol, id, "Transfer")
+		in.answer(carol, id, "Transfer")
 	})
-	back := in.Answer(alice, id, "Transfer")
+	back := in.answer(alice, id, "Transfer")
 	uassert.Equal(t, string(StateWorking), string(back.State))
 	uassert.Equal(t, "Transfer", back.Note)
-	in.Complete(bob, id, "done")
+	in.complete(bob, id, "done")
 }
 
 func TestOnlyWorkersClaim(t *testing.T) {
 	in := newInbox()
-	id := in.Submit(alice, "brief", `{"path":"p"}`, "").ID
+	id := in.submit(alice, "brief", `{"path":"p"}`, "").ID
 	uassert.PanicsWithMessage(t, cur, "errand: "+carol.String()+" is not a worker of this realm", func() {
-		in.Claim(carol, id)
+		in.claim(carol, id)
 	})
-	in.Claim(bob, id)
+	in.claim(bob, id)
 	in.AddWorker(carol)
 	uassert.PanicsWithMessage(t, cur, "errand: task 1 is not held by "+carol.String(), func() {
-		in.Complete(carol, id, "stolen")
+		in.complete(carol, id, "stolen")
 	})
 	uassert.PanicsWithMessage(t, cur, "errand: task 1 cannot go from working to working", func() {
-		in.Claim(carol, id)
+		in.claim(carol, id)
 	})
 }
 
 func TestRemovedWorkerCannotFinish(t *testing.T) {
 	in := newInbox()
-	id := in.Submit(alice, "brief", `{"path":"p"}`, "").ID
-	in.Claim(bob, id)
+	id := in.submit(alice, "brief", `{"path":"p"}`, "").ID
+	in.claim(bob, id)
 	in.RemoveWorker(bob)
 	uassert.PanicsWithMessage(t, cur, "errand: "+bob.String()+" is no longer a worker of this realm", func() {
-		in.Complete(bob, id, "late")
+		in.complete(bob, id, "late")
 	})
-	in.Cancel(alice, id)
+	in.cancel(alice, id)
 }
 
 func TestCancel(t *testing.T) {
 	in := newInbox()
-	id := in.Submit(alice, "brief", `{"path":"p"}`, "").ID
+	id := in.submit(alice, "brief", `{"path":"p"}`, "").ID
 	uassert.PanicsWithMessage(t, cur, "errand: only the requester of task 1 can do this", func() {
-		in.Cancel(bob, id)
+		in.cancel(bob, id)
 	})
-	in.Cancel(alice, id)
+	in.cancel(alice, id)
 	uassert.Equal(t, 0, len(in.Queue("", 10)))
 	uassert.PanicsWithMessage(t, cur, "errand: task 1 cannot go from canceled to working", func() {
-		in.Claim(bob, id)
+		in.claim(bob, id)
 	})
 	uassert.PanicsWithMessage(t, cur, "errand: task 1 cannot go from canceled to canceled", func() {
-		in.Cancel(alice, id)
+		in.cancel(alice, id)
 	})
 }
 
 func TestCompletedIsFinal(t *testing.T) {
 	in := newInbox()
-	id := in.Submit(alice, "brief", `{"path":"p"}`, "").ID
-	in.Claim(bob, id)
-	in.Complete(bob, id, "ok")
+	id := in.submit(alice, "brief", `{"path":"p"}`, "").ID
+	in.claim(bob, id)
+	in.complete(bob, id, "ok")
 	uassert.PanicsWithMessage(t, cur, "errand: task 1 cannot go from completed to canceled", func() {
-		in.Cancel(alice, id)
+		in.cancel(alice, id)
 	})
 	uassert.PanicsWithMessage(t, cur, "errand: task 1 cannot go from completed to failed", func() {
-		in.Fail(bob, id, "oops")
+		in.fail(bob, id, "oops")
 	})
 }
 
 func TestReject(t *testing.T) {
 	in := newInbox()
-	id := in.Submit(alice, "brief", `{"path":"p"}`, "").ID
-	r := in.Reject(bob, id, "not a realm path")
+	id := in.submit(alice, "brief", `{"path":"p"}`, "").ID
+	r := in.reject(bob, id, "not a realm path")
 	uassert.Equal(t, string(StateRejected), string(r.State))
 	uassert.Equal(t, "not a realm path", r.Note)
 	uassert.Equal(t, 0, len(in.Queue("", 10)))
@@ -155,34 +155,34 @@ func TestReject(t *testing.T) {
 
 func TestSyncSkill(t *testing.T) {
 	in := newInbox()
-	id := in.Submit(alice, "echo", `{"text":"hi"}`, "").ID
+	id := in.submit(alice, "echo", `{"text":"hi"}`, "").ID
 	uassert.Equal(t, 0, len(in.Queue("", 10)))
 	uassert.PanicsWithMessage(t, cur, "errand: skill echo is sync; the realm finishes it", func() {
-		in.Claim(bob, id)
+		in.claim(bob, id)
 	})
 	uassert.PanicsWithMessage(t, cur, "errand: skill echo is sync; the realm finishes it", func() {
-		in.Complete(bob, id, "x")
+		in.complete(bob, id, "x")
 	})
-	done := in.Settle(realmA, id, "hi")
+	done := in.settle(realmA, id, "hi")
 	uassert.Equal(t, string(StateCompleted), string(done.State))
 	uassert.Equal(t, realmA.String(), done.Worker.String())
 
 	// An async task cannot be settled by the realm.
-	aid := in.Submit(alice, "brief", `{"path":"p"}`, "").ID
+	aid := in.submit(alice, "brief", `{"path":"p"}`, "").ID
 	uassert.PanicsWithMessage(t, cur, "errand: skill brief is async; a worker must finish it", func() {
-		in.Settle(realmA, aid, "x")
+		in.settle(realmA, aid, "x")
 	})
 }
 
 func TestSyncSettleOnlyInSubmittingTx(t *testing.T) {
 	in := newInbox()
-	id := in.Submit(alice, "echo", `{"text":"hi"}`, "").ID
+	id := in.submit(alice, "echo", `{"text":"hi"}`, "").ID
 	testing.SkipHeights(1)
 	uassert.PanicsWithMessage(t, cur, "errand: sync task 1 can only be settled in the transaction that submitted it", func() {
-		in.Settle(realmA, id, "late")
+		in.settle(realmA, id, "late")
 	})
-	id2 := in.Submit(alice, "echo", `{"text":"x"}`, "").ID
-	f := in.SettleFailed(realmA, id2, "no such user")
+	id2 := in.submit(alice, "echo", `{"text":"x"}`, "").ID
+	f := in.settleFailed(realmA, id2, "no such user")
 	uassert.Equal(t, string(StateFailed), string(f.State))
 }
 
@@ -210,7 +210,7 @@ func TestInputValidation(t *testing.T) {
 					msg = r.(string)
 				}
 			}()
-			in.Submit(alice, "brief", c.input, "")
+			in.submit(alice, "brief", c.input, "")
 		}()
 		if !strings.HasPrefix(msg, c.msg) {
 			t.Errorf("input %s: got %q, want prefix %q", c.input, msg, c.msg)
@@ -218,7 +218,7 @@ func TestInputValidation(t *testing.T) {
 	}
 	uassert.Equal(t, 0, in.Size())
 
-	ok := in.Submit(alice, "brief", `{"path":"p","focus":"security","words":120,"deep":true,"owner":"`+alice.String()+`"}`, "")
+	ok := in.submit(alice, "brief", `{"path":"p","focus":"security","words":120,"deep":true,"owner":"`+alice.String()+`"}`, "")
 	uassert.Equal(t, "1", ok.ID)
 	uassert.Equal(t, "p", String(ok.Input, "path"))
 	uassert.Equal(t, int64(120), Int(ok.Input, "words"))
@@ -228,24 +228,24 @@ func TestInputValidation(t *testing.T) {
 func TestUnknownSkillAndLimits(t *testing.T) {
 	in := newInbox()
 	uassert.PanicsWithMessage(t, cur, `errand: unknown skill "nope"`, func() {
-		in.Submit(alice, "nope", `{}`, "")
+		in.submit(alice, "nope", `{}`, "")
 	})
 	uassert.PanicsWithMessage(t, cur, "errand: ref is longer than 128 bytes", func() {
-		in.Submit(alice, "brief", `{"path":"p"}`, strings.Repeat("r", 129))
+		in.submit(alice, "brief", `{"path":"p"}`, strings.Repeat("r", 129))
 	})
-	id := in.Submit(alice, "brief", `{"path":"p"}`, "").ID
-	in.Claim(bob, id)
+	id := in.submit(alice, "brief", `{"path":"p"}`, "").ID
+	in.claim(bob, id)
 	uassert.PanicsWithMessage(t, cur, "errand: result is longer than 8192 bytes", func() {
-		in.Complete(bob, id, strings.Repeat("r", MaxResultBytes+1))
+		in.complete(bob, id, strings.Repeat("r", MaxResultBytes+1))
 	})
 	uassert.PanicsWithMessage(t, cur, "errand: result is empty", func() {
-		in.Complete(bob, id, "")
+		in.complete(bob, id, "")
 	})
 }
 
 func TestTaskIDs(t *testing.T) {
 	in := newInbox()
-	in.Submit(alice, "brief", `{"path":"p"}`, "")
+	in.submit(alice, "brief", `{"path":"p"}`, "")
 	for _, bad := range []string{"", "0", "01", "+1", "x", "1 "} {
 		_, ok := in.Task(bad)
 		uassert.False(t, ok, "id "+bad)
@@ -256,7 +256,7 @@ func TestTaskIDs(t *testing.T) {
 
 func TestCopiesDoNotLeak(t *testing.T) {
 	in := newInbox()
-	task := in.Submit(alice, "brief", `{"path":"p"}`, "")
+	task := in.submit(alice, "brief", `{"path":"p"}`, "")
 	task.History[0].Note = "tampered"
 	again, _ := in.Task(task.ID)
 	uassert.Equal(t, "", again.History[0].Note)
@@ -288,9 +288,9 @@ func TestCardValidation(t *testing.T) {
 
 func TestQueueBySkillAndRecent(t *testing.T) {
 	in := newInbox()
-	in.Submit(alice, "brief", `{"path":"a"}`, "")
-	in.Submit(alice, "echo", `{"text":"x"}`, "") // sync: never queued
-	in.Submit(alice, "brief", `{"path":"b"}`, "")
+	in.submit(alice, "brief", `{"path":"a"}`, "")
+	in.submit(alice, "echo", `{"text":"x"}`, "") // sync: never queued
+	in.submit(alice, "brief", `{"path":"b"}`, "")
 	q := in.Queue("brief", 10)
 	urequire.Equal(t, 2, len(q))
 	uassert.Equal(t, "1", q[0].ID)
@@ -305,9 +305,9 @@ func TestQueueBySkillAndRecent(t *testing.T) {
 
 func TestRender(t *testing.T) {
 	in := newInbox()
-	id := in.Submit(alice, "brief", `{"path":"gno.land/r/demo/x"}`, "[click](http://evil)").ID
-	in.Claim(bob, id)
-	in.Complete(bob, id, "# Heading\n\n[link](http://evil) **bold**")
+	id := in.submit(alice, "brief", `{"path":"gno.land/r/demo/x"}`, "[click](http://evil)").ID
+	in.claim(bob, id)
+	in.complete(bob, id, "# Heading\n\n[link](http://evil) **bold**")
 
 	home := in.RenderHome("gno.land/r/test/desk")
 	uassert.True(t, strings.Contains(home, "## Skills"), home)
@@ -324,73 +324,73 @@ func TestRender(t *testing.T) {
 func TestOpenTaskCap(t *testing.T) {
 	in := newInbox()
 	for i := 0; i < MaxOpenPerRequester; i++ {
-		in.Submit(alice, "brief", `{"path":"p"}`, "")
+		in.submit(alice, "brief", `{"path":"p"}`, "")
 	}
 	uassert.PanicsWithMessage(t, cur, "errand: "+alice.String()+" already has 10 open tasks", func() {
-		in.Submit(alice, "brief", `{"path":"p"}`, "")
+		in.submit(alice, "brief", `{"path":"p"}`, "")
 	})
-	in.Submit(alice, "echo", `{"text":"sync tasks never stay open"}`, "")
-	in.Cancel(alice, "1")
-	in.Claim(bob, "2")
-	in.Complete(bob, "2", "done")
-	in.Submit(alice, "brief", `{"path":"p"}`, "")
-	in.Submit(alice, "brief", `{"path":"p"}`, "")
+	in.submit(alice, "echo", `{"text":"sync tasks never stay open"}`, "")
+	in.cancel(alice, "1")
+	in.claim(bob, "2")
+	in.complete(bob, "2", "done")
+	in.submit(alice, "brief", `{"path":"p"}`, "")
+	in.submit(alice, "brief", `{"path":"p"}`, "")
 	uassert.PanicsWithMessage(t, cur, "errand: "+alice.String()+" already has 10 open tasks", func() {
-		in.Submit(alice, "brief", `{"path":"p"}`, "")
+		in.submit(alice, "brief", `{"path":"p"}`, "")
 	})
-	in.Submit(bob, "brief", `{"path":"p"}`, "") // other requesters are not affected
+	in.submit(bob, "brief", `{"path":"p"}`, "") // other requesters are not affected
 }
 
 func TestRefsAreUniquePerRequester(t *testing.T) {
 	in := newInbox()
-	id := in.Submit(alice, "brief", `{"path":"p"}`, "a2a-task-1").ID
+	id := in.submit(alice, "brief", `{"path":"p"}`, "a2a-task-1").ID
 	uassert.PanicsWithMessage(t, cur, `errand: ref "a2a-task-1" is already used by task 1`, func() {
-		in.Submit(alice, "brief", `{"path":"p"}`, "a2a-task-1")
+		in.submit(alice, "brief", `{"path":"p"}`, "a2a-task-1")
 	})
 	got, ok := in.TaskByRef(alice.String(), "a2a-task-1")
 	uassert.True(t, ok)
 	uassert.Equal(t, id, got)
 
 	// Another requester may use the same ref; empty refs are never indexed.
-	other := in.Submit(carol, "brief", `{"path":"p"}`, "a2a-task-1").ID
+	other := in.submit(carol, "brief", `{"path":"p"}`, "a2a-task-1").ID
 	got, _ = in.TaskByRef(carol.String(), "a2a-task-1")
 	uassert.Equal(t, other, got)
-	in.Submit(alice, "brief", `{"path":"p"}`, "")
-	in.Submit(alice, "brief", `{"path":"p"}`, "")
+	in.submit(alice, "brief", `{"path":"p"}`, "")
+	in.submit(alice, "brief", `{"path":"p"}`, "")
 	_, ok = in.TaskByRef(alice.String(), "")
 	uassert.False(t, ok)
 }
 
 func TestHeldTasks(t *testing.T) {
 	in := newInbox()
-	a := in.Submit(alice, "brief", `{"path":"a"}`, "").ID
-	b := in.Submit(alice, "brief", `{"path":"b"}`, "").ID
-	c := in.Submit(alice, "brief", `{"path":"c"}`, "").ID
+	a := in.submit(alice, "brief", `{"path":"a"}`, "").ID
+	b := in.submit(alice, "brief", `{"path":"b"}`, "").ID
+	c := in.submit(alice, "brief", `{"path":"c"}`, "").ID
 	uassert.Equal(t, "", in.HeldIDs(bob.String(), 10))
-	in.Claim(bob, a)
-	in.Claim(bob, b)
-	in.Claim(bob, c)
-	in.Ask(bob, b, "which one?")
+	in.claim(bob, a)
+	in.claim(bob, b)
+	in.claim(bob, c)
+	in.ask(bob, b, "which one?")
 	uassert.Equal(t, a+","+b+","+c, in.HeldIDs(bob.String(), 10))
 	uassert.Equal(t, a, in.HeldIDs(bob.String(), 1))
 
-	in.Complete(bob, a, "done")
-	in.Cancel(alice, c)
+	in.complete(bob, a, "done")
+	in.cancel(alice, c)
 	uassert.Equal(t, b, in.HeldIDs(bob.String(), 10))
 	uassert.Equal(t, "", in.HeldIDs(carol.String(), 10))
 }
 
 func TestExchange(t *testing.T) {
 	in := newInbox()
-	id := in.Submit(alice, "brief", `{"path":"p"}`, "").ID
-	in.Claim(bob, id)
+	id := in.submit(alice, "brief", `{"path":"p"}`, "").ID
+	in.claim(bob, id)
 	q, r := in.Exchange(id)
 	uassert.Equal(t, "", q)
-	in.Ask(bob, id, "which one?")
+	in.ask(bob, id, "which one?")
 	q, r = in.Exchange(id)
 	uassert.Equal(t, "which one?", q)
 	uassert.Equal(t, "", r)
-	in.Answer(alice, id, "the second")
+	in.answer(alice, id, "the second")
 	q, r = in.Exchange(id)
 	uassert.Equal(t, "which one?", q)
 	uassert.Equal(t, "the second", r)
@@ -398,8 +398,8 @@ func TestExchange(t *testing.T) {
 
 func TestRenderKeepsLineBreaks(t *testing.T) {
 	in := newInbox()
-	id := in.Submit(alice, "echo", `{"text":"x"}`, "").ID
-	in.Settle(realmA, id, "name: moul\naddress: g1abc\n\nsecond paragraph")
+	id := in.submit(alice, "echo", `{"text":"x"}`, "").ID
+	in.settle(realmA, id, "name: moul\naddress: g1abc\n\nsecond paragraph")
 	page := in.RenderTask("gno.land/r/test/desk", id)
 	uassert.True(t, strings.Contains(page, "name: moul  \n"), page)
 	uassert.False(t, strings.Contains(page, "g1abc  \n"), page)

@@ -26,7 +26,21 @@ const (
 	MetaPage   = "errand.page"   // gnoweb page of the task
 	MetaTx     = "errand.tx"     // hash of the transaction behind the event
 	MetaBlock  = "errand.block"  // block height of the realm state the event reports
+
+	MetaPayment = "errand.payment" // held, paid or refunded, for a priced skill
+	MetaPaid    = "errand.paid"    // ugnot the requester sent with the task
+	MetaEscrow  = "errand.escrow"  // the task's escrow address
 )
+
+// setPayment puts where a priced task's coins are on its metadata.
+func setPayment(m map[string]any, r *errandrealm.Realm, id string, st errandrealm.Status) {
+	if st.Payment == "" {
+		return
+	}
+	m[MetaPayment] = st.Payment
+	m[MetaPaid] = st.Paid
+	m[MetaEscrow] = r.EscrowAddress(id)
+}
 
 // Executor implements a2asrv.AgentExecutor on top of an errand realm.
 type Executor struct {
@@ -69,7 +83,13 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 			}
 			return
 		}
-		id, rc, err := e.Realm.Submit(skill, input, string(ec.TaskID))
+		var price int64
+		for _, s := range e.Card.Skills {
+			if s.ID == skill {
+				price = s.Price
+			}
+		}
+		id, rc, err := e.Realm.Submit(skill, input, string(ec.TaskID), price)
 		var refused *gnochain.ChainError
 		if errors.As(err, &refused) {
 			// The realm checked the input and refused it; nothing was stored.
@@ -97,6 +117,7 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 					Message: a2a.NewMessageForTask(a2a.MessageRoleAgent, ec, a2a.NewTextPart(StatusText(e.Realm, id, st))),
 				}
 				task.Metadata[MetaBlock] = st.Updated
+				setPayment(task.Metadata, e.Realm, id, st)
 				if st.State == "completed" { // a sync skill answered in SubmitTask
 					task.Artifacts = []*a2a.Artifact{{
 						ID: a2a.NewArtifactID(), Name: "result",
@@ -219,7 +240,7 @@ func StatusText(r *errandrealm.Realm, id string, st errandrealm.Status) string {
 	at := " (block " + strconv.FormatInt(st.Updated, 10) + ")"
 	switch st.State {
 	case "submitted":
-		return "Recorded on chain as task " + id + ", waiting for a worker" + at
+		return "Recorded on chain as task " + id + ", waiting for a worker" + at + payText(st)
 	case "working":
 		return "Claimed by worker " + st.Worker + at
 	case "input-required":
@@ -228,11 +249,30 @@ func StatusText(r *errandrealm.Realm, id string, st errandrealm.Status) string {
 		if st.Worker == r.Address() {
 			return "Completed by the realm inside SubmitTask" + at
 		}
-		return "Completed by worker " + st.Worker + at
+		return "Completed by worker " + st.Worker + at + payText(st)
 	case "canceled":
-		return "Canceled" + at
+		return "Canceled" + at + payText(st)
 	}
-	return st.Note + at
+	return st.Note + at + payText(st)
+}
+
+// payText tells where the coins of a priced task are.
+func payText(st errandrealm.Status) string {
+	switch st.Payment {
+	case "held":
+		return ". " + GNOT(st.Paid) + " is held in the task's escrow address until it ends."
+	case "paid":
+		return ". " + GNOT(st.Paid) + " paid to the worker."
+	case "refunded":
+		return ". " + GNOT(st.Paid) + " refunded to the requester."
+	}
+	return ""
+}
+
+// GNOT formats an ugnot amount, e.g. 100000 as "0.1 GNOT".
+func GNOT(ugnot int64) string {
+	s := strconv.FormatFloat(float64(ugnot)/1e6, 'f', -1, 64)
+	return s + " GNOT"
 }
 
 func (e *Executor) status(ec *a2asrv.ExecutorContext, state a2a.TaskState, text string, rc *gnochain.Receipt) *a2a.TaskStatusUpdateEvent {
@@ -271,7 +311,11 @@ func (e *Executor) Cancel(ctx context.Context, ec *a2asrv.ExecutorContext) iter.
 			return
 		}
 		log.Printf("errand task %s: CancelTask block %d, gas %d", id, rc.Height, rc.GasUsed)
-		yield(e.status(ec, a2a.TaskStateCanceled, "Canceled on chain (block "+strconv.FormatInt(rc.Height, 10)+")", rc), nil)
+		text := "Canceled on chain (block " + strconv.FormatInt(rc.Height, 10) + ")"
+		if st, ok, err := e.Realm.Status(id); err == nil && ok {
+			text += payText(st)
+		}
+		yield(e.status(ec, a2a.TaskStateCanceled, text, rc), nil)
 	}
 }
 

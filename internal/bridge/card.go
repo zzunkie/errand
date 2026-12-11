@@ -3,6 +3,7 @@ package bridge
 
 import (
 	"github.com/a2aproject/a2a-go/v2/a2a"
+	"strconv"
 
 	"github.com/zzunkie/errand/internal/errandrealm"
 )
@@ -17,15 +18,22 @@ func AgentCard(c *errandrealm.Card, r *errandrealm.Realm, invokeURL string, bear
 	schemas := map[string]any{}
 	modes := map[string]any{}
 	skills := make([]a2a.AgentSkill, 0, len(c.Skills))
+	prices := map[string]any{}
 	for _, s := range c.Skills {
 		tags := s.Tags
 		if tags == nil {
 			tags = []string{}
 		}
+		desc := s.Description
+		if s.Price > 0 {
+			prices[s.ID] = strconv.FormatInt(s.Price, 10) + "ugnot"
+			desc += " Costs " + GNOT(s.Price) + " per task: the bridge sends it with SubmitTask, the realm holds it in the task's escrow address, " +
+				"pays it to the worker when the task completes and refunds it if the task fails, is rejected or is canceled."
+		}
 		skills = append(skills, a2a.AgentSkill{
 			ID:          s.ID,
 			Name:        s.Name,
-			Description: s.Description,
+			Description: desc,
 			Tags:        tags,
 			Examples:    s.Examples,
 			InputModes:  []string{"application/json", "text/plain"},
@@ -58,6 +66,7 @@ func AgentCard(c *errandrealm.Card, r *errandrealm.Realm, invokeURL string, bear
 					"realm":   r.Path,
 					"schemas": schemas,
 					"modes":   modes,
+					"prices":  prices,
 				},
 			}},
 		},

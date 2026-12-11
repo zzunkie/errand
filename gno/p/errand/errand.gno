@@ -10,9 +10,10 @@
 //
 // A /p/ package cannot declare crossing functions, so the realm keeps the
 // Inbox in a package variable and exposes thin crossing wrappers that pass
-// cur.Previous().Address() as the caller. See the README of the errand
-// repository for the wrapper template and the realm interface the A2A
-// bridge expects.
+// their realm value on: inbox.Submit(0, cur, ...). The Inbox reads the
+// caller from cur.Previous() and moves the coins of priced skills with
+// cur. See the README of the errand repository for the wrapper template
+// and the realm interface the A2A bridge expects.
 //
 // Two kinds of skills:
 //
@@ -114,6 +115,8 @@ type Task struct {
 	Created   int64   // block height
 	Updated   int64   // block height
 	History   []Change
+	Pay       Payment // coins held for a priced skill
+	Move      Move    // set on a returned copy only: the transfer the realm makes now
 }
 
 func (t *Task) copy() Task {
@@ -178,9 +181,9 @@ func (in *Inbox) Workers() []address {
 	return out
 }
 
-// Submit validates input against the skill and stores a new task in the
+// submit validates input against the skill and stores a new task in the
 // submitted state. It returns a copy of the task.
-func (in *Inbox) Submit(requester address, skill, input, ref string) Task {
+func (in *Inbox) submit(requester address, skill, input, ref string) Task {
 	sk := in.card.skill(skill)
 	if sk == nil {
 		panic("errand: unknown skill " + strconv.Quote(skill))
@@ -226,8 +229,8 @@ func (in *Inbox) Submit(requester address, skill, input, ref string) Task {
 	return t.copy()
 }
 
-// Claim moves a submitted async task to working and assigns it to worker.
-func (in *Inbox) Claim(worker address, id string) Task {
+// claim moves a submitted async task to working and assigns it to worker.
+func (in *Inbox) claim(worker address, id string) Task {
 	t := in.mustTask(id)
 	in.mustWorker(worker)
 	in.mustSync(t, false)
@@ -237,8 +240,8 @@ func (in *Inbox) Claim(worker address, id string) Task {
 	return t.copy()
 }
 
-// Reject refuses a submitted async task without working on it.
-func (in *Inbox) Reject(worker address, id, reason string) Task {
+// reject refuses a submitted async task without working on it.
+func (in *Inbox) reject(worker address, id, reason string) Task {
 	t := in.mustTask(id)
 	in.mustWorker(worker)
 	in.mustSync(t, false)
@@ -246,8 +249,8 @@ func (in *Inbox) Reject(worker address, id, reason string) Task {
 	return t.copy()
 }
 
-// Ask pauses a task the worker holds and asks the requester a question.
-func (in *Inbox) Ask(worker address, id, question string) Task {
+// ask pauses a task the worker holds and asks the requester a question.
+func (in *Inbox) ask(worker address, id, question string) Task {
 	t := in.mustTask(id)
 	in.mustSync(t, false)
 	in.mustHolder(t, worker)
@@ -258,9 +261,9 @@ func (in *Inbox) Ask(worker address, id, question string) Task {
 	return t.copy()
 }
 
-// Answer lets the requester reply to a question; the task goes back to the
+// answer lets the requester reply to a question; the task goes back to the
 // worker that holds it.
-func (in *Inbox) Answer(requester address, id, reply string) Task {
+func (in *Inbox) answer(requester address, id, reply string) Task {
 	t := in.mustTask(id)
 	in.mustRequester(t, requester)
 	if t.State != StateInputRequired {
@@ -273,8 +276,8 @@ func (in *Inbox) Answer(requester address, id, reply string) Task {
 	return t.copy()
 }
 
-// Complete finishes a task the worker holds, with a result.
-func (in *Inbox) Complete(worker address, id, result string) Task {
+// complete finishes a task the worker holds, with a result.
+func (in *Inbox) complete(worker address, id, result string) Task {
 	t := in.mustTask(id)
 	in.mustSync(t, false)
 	in.mustHolder(t, worker)
@@ -282,8 +285,8 @@ func (in *Inbox) Complete(worker address, id, result string) Task {
 	return t.copy()
 }
 
-// Fail ends a task the worker holds without a result.
-func (in *Inbox) Fail(worker address, id, reason string) Task {
+// fail ends a task the worker holds without a result.
+func (in *Inbox) fail(worker address, id, reason string) Task {
 	t := in.mustTask(id)
 	in.mustSync(t, false)
 	in.mustHolder(t, worker)
@@ -294,17 +297,17 @@ func (in *Inbox) Fail(worker address, id, reason string) Task {
 	return t.copy()
 }
 
-// Cancel lets the requester withdraw a task that has not ended.
-func (in *Inbox) Cancel(requester address, id string) Task {
+// cancel lets the requester withdraw a task that has not ended.
+func (in *Inbox) cancel(requester address, id string) Task {
 	t := in.mustTask(id)
 	in.mustRequester(t, requester)
 	in.move(t, StateCanceled, requester, "")
 	return t.copy()
 }
 
-// Settle completes a sync task in the transaction that submitted it. self
+// settle completes a sync task in the transaction that submitted it. self
 // is the realm's own address (cur.Address() in the realm wrapper).
-func (in *Inbox) Settle(self address, id, result string) Task {
+func (in *Inbox) settle(self address, id, result string) Task {
 	t := in.mustTask(id)
 	in.mustSync(t, true)
 	in.mustFresh(t)
@@ -313,9 +316,9 @@ func (in *Inbox) Settle(self address, id, result string) Task {
 	return t.copy()
 }
 
-// SettleFailed ends a sync task as failed in the transaction that submitted
+// settleFailed ends a sync task as failed in the transaction that submitted
 // it, keeping the reason on chain.
-func (in *Inbox) SettleFailed(self address, id, reason string) Task {
+func (in *Inbox) settleFailed(self address, id, reason string) Task {
 	t := in.mustTask(id)
 	in.mustSync(t, true)
 	in.mustFresh(t)

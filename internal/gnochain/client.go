@@ -25,6 +25,7 @@ import (
 	rpcclient "github.com/gnolang/gno/tm2/pkg/bft/rpc/client"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/crypto/keys"
+	_ "github.com/gnolang/gno/tm2/pkg/sdk/bank" // registers bank.TransferEvent, which calls that move coins emit
 	"github.com/gnolang/gno/tm2/pkg/std"
 )
 
@@ -140,6 +141,11 @@ const (
 // simulation used plus a margin. A refusal by the realm comes back as a
 // *ChainError without anything being broadcast.
 func (c *Client) Call(realm, fn string, args ...string) (*Receipt, error) {
+	return c.CallSend(realm, fn, 0, args...)
+}
+
+// CallSend is Call with ugnot coins attached, as gnokey maketx call -send.
+func (c *Client) CallSend(realm, fn string, ugnot int64, args ...string) (*Receipt, error) {
 	if c.priv == nil {
 		return nil, errors.New("gnochain: no signing key configured")
 	}
@@ -148,7 +154,7 @@ func (c *Client) Call(realm, fn string, args ...string) (*Receipt, error) {
 	// Two processes signing with one key (hosted copies of the bridge) can
 	// race on the account sequence; the loser reads it again and retries.
 	for try := 0; ; try++ {
-		rc, err := c.call(realm, fn, args...)
+		rc, err := c.call(realm, fn, ugnot, args...)
 		var ce *ChainError
 		if try < 3 && errors.As(err, &ce) && strings.Contains(ce.Msg+ce.Log, "sequence") {
 			time.Sleep(time.Duration(500*(try+1)) * time.Millisecond)
@@ -158,12 +164,15 @@ func (c *Client) Call(realm, fn string, args ...string) (*Receipt, error) {
 	}
 }
 
-func (c *Client) call(realm, fn string, args ...string) (*Receipt, error) {
+func (c *Client) call(realm, fn string, ugnot int64, args ...string) (*Receipt, error) {
 	accNum, seq, err := c.account()
 	if err != nil {
 		return nil, err
 	}
 	msg := vm.MsgCall{Caller: c.addr, PkgPath: realm, Func: fn, Args: args}
+	if ugnot > 0 {
+		msg.Send = std.Coins{{Denom: "ugnot", Amount: ugnot}}
+	}
 	probe, err := c.sign(msg, gasCeiling, accNum, seq)
 	if err != nil {
 		return nil, err
@@ -270,6 +279,11 @@ func (c *Client) simulate(tx *std.Tx) (*abci.ResponseDeliverTx, error) {
 
 func (c *Client) query(path string, data []byte) ([]byte, error) {
 	res, err := c.rpc.ABCIQuery(context.Background(), path, data)
+	if err != nil {
+		// Queries are read-only: try once more after a network hiccup.
+		time.Sleep(300 * time.Millisecond)
+		res, err = c.rpc.ABCIQuery(context.Background(), path, data)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("query %s: %w", path, err)
 	}

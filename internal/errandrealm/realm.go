@@ -37,6 +37,7 @@ type Skill struct {
 	ID, Name, Description string
 	Tags, Examples        []string
 	Sync                  bool
+	Price                 int64 // ugnot per task; 0 means free
 	Input                 []Field
 }
 
@@ -46,10 +47,13 @@ type Card struct {
 	Skills                     []Skill
 }
 
-// Status is the moving part of a task.
+// Status is the moving part of a task. Paid is the ugnot the requester
+// sent with it, and Payment is "held", "paid", "refunded" or "" for a free
+// task.
 type Status struct {
 	State, Wire, Note, Result, Worker string
-	Updated                           int64
+	Updated, Paid                     int64
+	Payment                           string
 }
 
 // Input is the fixed part of a task.
@@ -90,6 +94,11 @@ func (r *Realm) ReadCard() (*Card, error) {
 		}
 		sk := Skill{ID: s[0].Str(), Name: s[1].Str(), Description: s[2].Str(),
 			Tags: lines(s[3].Str()), Examples: lines(s[4].Str()), Sync: s[5].Bool()}
+		p, err := r.eval(fmt.Sprintf("SkillPrice(%d)", i), 1)
+		if err != nil {
+			return nil, err
+		}
+		sk.Price = p[0].Int()
 		for j := 0; j < int(s[6].Int()); j++ {
 			f, err := r.eval(fmt.Sprintf("FieldInfo(%d, %d)", i, j), 9)
 			if err != nil {
@@ -106,12 +115,12 @@ func (r *Realm) ReadCard() (*Card, error) {
 
 // Status reads TaskStatus(id). ok is false when the task does not exist.
 func (r *Realm) Status(id string) (st Status, ok bool, err error) {
-	v, err := r.eval("TaskStatus("+gnochain.Quote(id)+")", 7)
+	v, err := r.eval("TaskStatus("+gnochain.Quote(id)+")", 9)
 	if err != nil {
 		return st, false, err
 	}
 	return Status{State: v[0].Str(), Wire: v[1].Str(), Note: v[2].Str(), Result: v[3].Str(),
-		Worker: v[4].Str(), Updated: v[5].Int()}, v[6].Bool(), nil
+		Worker: v[4].Str(), Updated: v[5].Int(), Paid: v[6].Int(), Payment: v[7].Str()}, v[8].Bool(), nil
 }
 
 // Input reads TaskInput(id).
@@ -175,9 +184,10 @@ func (r *Realm) IsWorker(addr string) (bool, error) {
 	return v[0].Bool(), nil
 }
 
-// Submit calls SubmitTask and returns the new task id.
-func (r *Realm) Submit(skill, input, ref string) (string, *gnochain.Receipt, error) {
-	rc, err := r.C.Call(r.Path, "SubmitTask", skill, input, ref)
+// Submit calls SubmitTask with the skill's price attached and returns the
+// new task id.
+func (r *Realm) Submit(skill, input, ref string, price int64) (string, *gnochain.Receipt, error) {
+	rc, err := r.C.CallSend(r.Path, "SubmitTask", price, skill, input, ref)
 	if err != nil {
 		return "", nil, err
 	}
@@ -194,6 +204,12 @@ func (r *Realm) Do(fn string, args ...string) (*gnochain.Receipt, error) {
 // Address is the realm's own address. Sync skills record it as the worker,
 // since the realm itself settles them.
 func (r *Realm) Address() string { return gnolang.DerivePkgBech32Addr(r.Path).String() }
+
+// EscrowAddress is the sub-address "task/<id>" of the realm, where the
+// coins of a priced task wait until it ends.
+func (r *Realm) EscrowAddress(id string) string {
+	return gnolang.DerivePkgBech32Addr(r.Path + "#task/" + id).String()
+}
 
 // TaskURL is the gnoweb page of a task.
 func (r *Realm) TaskURL(id string) string {

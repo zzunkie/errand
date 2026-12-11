@@ -1,6 +1,7 @@
 package lookup
 
 import (
+	"chain"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,19 +15,19 @@ var alice = testutils.TestAddress("alice")
 func TestBalanceSettlesInSameTx(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice))
 	id := SubmitTask(cross(cur), "balance", `{"address":"`+alice.String()+`"}`, "")
-	state, wire, _, result, worker, _, ok := TaskStatus(id)
+	state, wire, _, result, worker, _, _, _, ok := TaskStatus(id)
 	uassert.True(t, ok)
 	uassert.Equal(t, "completed", state)
 	uassert.Equal(t, "TASK_STATE_COMPLETED", wire)
 	uassert.True(t, strings.HasPrefix(result, alice.String()), result)
-	uassert.Equal(t, "gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/lookup", self)
+	uassert.Equal(t, "gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/lookup/v2", self)
 	uassert.True(t, worker != "")
 }
 
 func TestUnknownUserFails(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice))
 	id := SubmitTask(cross(cur), "resolve-user", `{"query":"nobody-at-all-zz"}`, "")
-	state, _, note, _, _, _, _ := TaskStatus(id)
+	state, _, note, _, _, _, _, _, _ := TaskStatus(id)
 	uassert.Equal(t, "failed", state)
 	uassert.Equal(t, `no registered user matches "nobody-at-all-zz"`, note)
 }
@@ -47,4 +48,13 @@ func TestRenderHome(t *testing.T) {
 	out := Render("")
 	uassert.True(t, strings.Contains(out, "# Lookup Desk"), out)
 	uassert.True(t, strings.Contains(out, "resolve-user"), out)
+}
+
+func TestFreeSkillRefusesCoins(cur realm, t *testing.T) {
+	testing.SetRealm(testing.NewUserRealm(alice))
+	testing.SetOriginSend(chain.Coins{{"ugnot", 1}})
+	uassert.AbortsWithMessage(t, cur, "errand: skill balance is free; send no coins", func() {
+		SubmitTask(cross(cur), "balance", `{"address":"`+alice.String()+`"}`, "")
+	})
+	testing.SetOriginSend(nil)
 }

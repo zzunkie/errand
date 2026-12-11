@@ -87,6 +87,7 @@ func (s *RealmStore) refresh(ctx context.Context, st *taskstore.StoredTask) (*ta
 		t.Metadata[k] = v
 	}
 	t.Metadata[MetaBlock] = rs.Updated
+	setPayment(t.Metadata, s.Realm, eid, rs)
 	if len(t.Artifacts) == 0 {
 		t.Artifacts = fresh.Artifacts
 	}
@@ -135,6 +136,7 @@ func TaskFromRealm(r *errandrealm.Realm, id a2a.TaskID, eid string, st errandrea
 			MetaBlock:  st.Updated,
 		},
 	}
+	setPayment(t.Metadata, r, eid, st)
 	msg := a2a.NewMessage(a2a.MessageRoleAgent, a2a.NewTextPart(StatusText(r, eid, st)))
 	msg.TaskID, msg.ContextID = id, string(id)
 	t.Status.Message = msg

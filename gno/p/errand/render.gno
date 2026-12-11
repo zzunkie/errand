@@ -57,6 +57,10 @@ func renderSkill(realmPath string, s Skill) string {
 		b.WriteString(sanitize.InlineText(s.Description) + "\n\n")
 	}
 	b.WriteString("*" + mode + "*\n\n")
+	if s.Price > 0 {
+		b.WriteString("Price: " + gnot(s.Price) + " per task, sent with SubmitTask. The coins wait in the task's own escrow address " +
+			"and go to the worker when the task completes, or back to the requester if it fails, is rejected or is canceled.\n\n")
+	}
 	if len(s.Input) > 0 {
 		b.WriteString("Input:\n\n")
 		for _, f := range s.Input {
@@ -76,8 +80,12 @@ func renderSkill(realmPath string, s Skill) string {
 	if len(s.Examples) > 0 {
 		example = s.Examples[0]
 	}
-	link := txlink.Realm(realmPath).NewLink("SubmitTask").
-		AddArgs("skill", s.ID, "input", example, "ref", "").URL()
+	tx := txlink.Realm(realmPath).NewLink("SubmitTask").
+		AddArgs("skill", s.ID, "input", example, "ref", "")
+	if s.Price > 0 {
+		tx = tx.SetSend(strconv.FormatInt(s.Price, 10) + Denom)
+	}
+	link := tx.URL()
 	b.WriteString("[Submit a task](" + link + ") · example input: " + sanitize.InlineText(example) + "\n\n")
 	return b.String()
 }
@@ -158,6 +166,14 @@ func (in *Inbox) RenderTask(realmPath, id string) string {
 	}
 	if t.Ref != "" {
 		b.WriteString("| ref | " + strings.ReplaceAll(sanitize.InlineText(t.Ref), "|", "\\|") + " |\n")
+	}
+	switch t.Pay.Status {
+	case PayHeld:
+		b.WriteString("| payment | " + gnot(t.Pay.Amount) + " held in escrow address " + t.Pay.Escrow.String() + " |\n")
+	case PayPaid:
+		b.WriteString("| payment | " + gnot(t.Pay.Amount) + " paid to the worker " + t.Pay.To.String() + " at block " + strconv.FormatInt(t.Pay.Height, 10) + " |\n")
+	case PayRefunded:
+		b.WriteString("| payment | " + gnot(t.Pay.Amount) + " refunded to the requester at block " + strconv.FormatInt(t.Pay.Height, 10) + " |\n")
 	}
 	b.WriteString("| submitted at block | " + strconv.FormatInt(t.Created, 10) + " |\n")
 	b.WriteString("| updated at block | " + strconv.FormatInt(t.Updated, 10) + " |\n\n")
@@ -240,4 +256,15 @@ func pathOf(realmPath string) string {
 		return realmPath[i:]
 	}
 	return realmPath
+}
+
+// gnot formats an ugnot amount in GNOT, e.g. 100000 as "0.1 GNOT".
+func gnot(ugnot int64) string {
+	whole := strconv.FormatInt(ugnot/1000000, 10)
+	frac := ugnot % 1000000
+	if frac == 0 {
+		return whole + " GNOT"
+	}
+	f := strconv.FormatInt(frac+1000000, 10)[1:]
+	return whole + "." + strings.TrimRight(f, "0") + " GNOT"
 }

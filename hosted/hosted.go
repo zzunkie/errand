@@ -15,6 +15,7 @@
 package hosted
 
 import (
+	"errors"
 	"net/http"
 	"os"
 	"strings"
@@ -29,9 +30,10 @@ import (
 )
 
 var (
-	once    sync.Once
-	mux     http.Handler
-	initErr error
+	setupMu   sync.Mutex
+	mux       http.Handler
+	initErr   error
+	lastSetup time.Time
 )
 
 func env(k, def string) string {
@@ -91,12 +93,24 @@ func setup() {
 }
 
 // Handler serves the agents under /reader and /lookup. It reads the realms'
-// cards on first use.
+// cards on first use. If that fails (the testnet RPC timed out, say), a
+// later request tries again, so one slow start does not keep a warm
+// instance answering errors.
 func Handler(w http.ResponseWriter, r *http.Request) {
-	once.Do(setup)
-	if initErr != nil {
-		http.Error(w, "errand demo is not configured: "+initErr.Error(), http.StatusServiceUnavailable)
+	setupMu.Lock()
+	if mux == nil && time.Since(lastSetup) > 2*time.Second {
+		lastSetup = time.Now()
+		initErr = nil
+		setup()
+	}
+	m, err := mux, initErr
+	setupMu.Unlock()
+	if m == nil {
+		if err == nil {
+			err = errors.New("starting up, try again in a few seconds")
+		}
+		http.Error(w, "errand demo is not ready: "+err.Error(), http.StatusServiceUnavailable)
 		return
 	}
-	mux.ServeHTTP(w, r)
+	m.ServeHTTP(w, r)
 }

@@ -8,16 +8,16 @@ import (
 	"strconv"
 	"strings"
 
-	errand "gno.land/p/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/errand/v1"
+	errand "gno.land/p/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/errand/v2"
 	"gno.land/r/sys/users"
 )
 
-const self = "gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/lookup"
+const self = "gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/lookup/v2"
 
 var card = errand.Card{
 	Name:        "Lookup Desk",
 	Description: "Answers questions about gno.land accounts from on-chain state, inside the same transaction. No worker, no waiting.",
-	Version:     "0.1.0",
+	Version:     "0.2.0",
 	Skills: []errand.Skill{
 		{
 			ID:          "resolve-user",
@@ -49,24 +49,24 @@ var inbox = errand.New(card)
 // SubmitTask files a task and answers it in the same transaction. It
 // returns the task id; read the answer with TaskStatus.
 func SubmitTask(cur realm, skill, input, ref string) string {
-	t := inbox.Submit(cur.Previous().Address(), skill, input, ref)
+	t := inbox.Submit(0, cur, skill, input, ref)
 	switch t.Skill {
 	case "resolve-user":
 		q := errand.String(t.Input, "query")
 		data, _ := users.ResolveAny(q)
 		if data == nil || data.IsDeleted() {
-			inbox.SettleFailed(cur.Address(), t.ID, "no registered user matches "+strconv.Quote(q))
+			inbox.SettleFailed(0, cur, t.ID, "no registered user matches "+strconv.Quote(q))
 			break
 		}
-		inbox.Settle(cur.Address(), t.ID, "name: "+data.Name()+"\naddress: "+data.Addr().String())
+		inbox.Settle(0, cur, t.ID, "name: "+data.Name()+"\naddress: "+data.Addr().String())
 	case "balance":
 		addr := address(errand.String(t.Input, "address"))
 		coins := banker.NewReadonlyBanker().GetCoins(addr)
 		if len(coins) == 0 {
-			inbox.Settle(cur.Address(), t.ID, addr.String()+" holds no coins")
+			inbox.Settle(0, cur, t.ID, addr.String()+" holds no coins")
 			break
 		}
-		inbox.Settle(cur.Address(), t.ID, addr.String()+" holds "+coins.String())
+		inbox.Settle(0, cur, t.ID, addr.String()+" holds "+coins.String())
 	}
 	return t.ID
 }
@@ -74,12 +74,12 @@ func SubmitTask(cur realm, skill, input, ref string) string {
 // CancelTask is part of the errand realm interface. Sync tasks end in the
 // transaction that submits them, so there is never anything to cancel.
 func CancelTask(cur realm, id string) {
-	inbox.Cancel(cur.Previous().Address(), id)
+	inbox.Cancel(0, cur, id)
 }
 
 // Readers for the errand bridge (vm/qeval_json).
 
-func TaskStatus(id string) (state, wire, note, result, worker string, updated int64, ok bool) {
+func TaskStatus(id string) (state, wire, note, result, worker string, updated, paid int64, payment string, ok bool) {
 	return inbox.Status(id)
 }
 
@@ -92,6 +92,14 @@ func TaskInput(id string) (skill, input, requester, ref string, created int64, o
 func TaskByRef(requester, ref string) (id string, ok bool) { return inbox.TaskByRef(requester, ref) }
 
 func CardInfo() (name, description, version string, skills int) { return inbox.CardInfo() }
+
+// Both skills are free; SkillPrice and TaskPayment complete the realm
+// interface the bridge reads.
+func SkillPrice(i int) int64 { return inbox.SkillPrice(i) }
+
+func TaskPayment(id string) (amount int64, escrow, status, to string, height int64, ok bool) {
+	return inbox.PaymentOf(id)
+}
 
 func SkillInfo(i int) (id, name, description, tags, examples string, sync bool, fields int) {
 	return inbox.SkillInfo(i)
@@ -111,5 +119,5 @@ func Render(path string) string {
 		page, _ := strconv.Atoi(strings.TrimPrefix(path, "tasks?page="))
 		return inbox.RenderTasks(self, page)
 	}
-	return "# Not found\n\n[back](/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/lookup)\n"
+	return "# Not found\n\n[back](/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/lookup/v2)\n"
 }

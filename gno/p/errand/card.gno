@@ -41,7 +41,8 @@ type Skill struct {
 	Tags        []string
 	Examples    []string // example inputs, as JSON objects
 	Input       []Field
-	Sync        bool // finished by the realm in the submitting transaction
+	Sync        bool  // finished by the realm in the submitting transaction
+	Price       int64 // ugnot the requester sends with each task; async skills only
 }
 
 // Card describes the realm as an agent. It mirrors an A2A AgentCard.
@@ -104,6 +105,9 @@ func (c Card) validate() {
 		seen[s.ID] = true
 		if s.Name == "" {
 			panic("errand: skill " + s.ID + " has no name")
+		}
+		if s.Price < 0 || (s.Price > 0 && s.Sync) {
+			panic("errand: skill " + s.ID + ": a price must be positive and is for async skills only")
 		}
 		names := map[string]bool{}
 		for _, f := range s.Input {
