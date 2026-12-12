@@ -152,3 +152,105 @@ func TestCardReaders(t *testing.T) {
 	_, _, _, _, _, enum, _, _, _ := FieldInfo(0, 1)
 	uassert.Equal(t, "overview\nhow-to-call\nbefore-sending-coins", enum)
 }
+
+func TestRejectRefunds(cur realm, t *testing.T) {
+	testing.SetRealm(testing.NewUserRealm(owner))
+	AddWorker(cross(cur), worker)
+	testing.SetRealm(testing.NewUserRealm(carol))
+	send(fee)
+	id := SubmitTask(cross(cur), "brief", `{"path":"not a path"}`, "")
+	before := balance(carol)
+
+	testing.SetRealm(testing.NewUserRealm(worker))
+	RejectTask(cross(cur), id, "not a package path")
+	uassert.Equal(t, before+price, balance(carol))
+	_, escrow, status, to, _, _ := TaskPayment(id)
+	uassert.Equal(t, "refunded", status)
+	uassert.Equal(t, carol.String(), to)
+	uassert.Equal(t, int64(0), balance(address(escrow)))
+}
+
+// Once the requester cancels a task the worker holds, working or waiting
+// for an answer, the coins are back with the requester and the worker can
+// no longer complete it.
+func TestCanceledTaskIsNotPaid(cur realm, t *testing.T) {
+	testing.SetRealm(testing.NewUserRealm(owner))
+	AddWorker(cross(cur), worker)
+	for _, ask := range []bool{false, true} {
+		testing.SetRealm(testing.NewUserRealm(carol))
+		send(fee)
+		id := SubmitTask(cross(cur), "brief", `{"path":"gno.land/r/demo/d"}`, "")
+		testing.SetRealm(testing.NewUserRealm(worker))
+		ClaimTask(cross(cur), id)
+		if ask {
+			AskTask(cross(cur), id, "which package?")
+		}
+
+		testing.SetRealm(testing.NewUserRealm(carol))
+		before := balance(carol)
+		CancelTask(cross(cur), id)
+		uassert.Equal(t, before+price, balance(carol))
+
+		testing.SetRealm(testing.NewUserRealm(worker))
+		earned := balance(worker)
+		uassert.AbortsWithMessage(t, cur, "errand: task "+id+" cannot go from canceled to completed", func() {
+			CompleteTask(cross(cur), id, "too late")
+		})
+		uassert.Equal(t, earned, balance(worker))
+		_, escrow, status, to, _, _ := TaskPayment(id)
+		uassert.Equal(t, "refunded", status)
+		uassert.Equal(t, carol.String(), to)
+		uassert.Equal(t, int64(0), balance(address(escrow)))
+	}
+}
+
+// A task held by a worker the owner removed can still be canceled, and the
+// requester gets the coins back.
+func TestRemovedWorkersTaskRefunds(cur realm, t *testing.T) {
+	gone := testutils.TestAddress("gone-worker")
+	testing.SetRealm(testing.NewUserRealm(owner))
+	AddWorker(cross(cur), gone)
+	testing.SetRealm(testing.NewUserRealm(carol))
+	send(fee)
+	id := SubmitTask(cross(cur), "brief", `{"path":"gno.land/r/demo/e"}`, "")
+	testing.SetRealm(testing.NewUserRealm(gone))
+	ClaimTask(cross(cur), id)
+
+	testing.SetRealm(testing.NewUserRealm(owner))
+	RemoveWorker(cross(cur), gone)
+	testing.SetRealm(testing.NewUserRealm(gone))
+	uassert.AbortsWithMessage(t, cur, "errand: "+gone.String()+" is no longer a worker of this realm", func() {
+		CompleteTask(cross(cur), id, "late")
+	})
+
+	testing.SetRealm(testing.NewUserRealm(carol))
+	before := balance(carol)
+	CancelTask(cross(cur), id)
+	uassert.Equal(t, before+price, balance(carol))
+	uassert.Equal(t, int64(0), balance(gone))
+}
+
+func TestPaymentMustBeExactAndDirect(cur realm, t *testing.T) {
+	testing.SetRealm(testing.NewUserRealm(alice))
+	for _, c := range []struct {
+		coins chain.Coins
+		sent  string
+	}{
+		{chain.Coins{{"ugnot", price + 1}}, "100001ugnot"},
+		{chain.Coins{{"uatom", price}}, "100000uatom"},
+		{chain.Coins{{"ugnot", price}, {"uatom", 1}}, "100000ugnot,1uatom"},
+	} {
+		send(c.coins)
+		uassert.AbortsWithMessage(t, cur, "errand: skill brief costs 100000ugnot; sent "+c.sent, func() {
+			SubmitTask(cross(cur), "brief", `{"path":"gno.land/r/demo/x"}`, "")
+		})
+	}
+
+	// Another realm calling SubmitTask cannot pay with coins its caller sent.
+	testing.SetRealm(testing.NewCodeRealm("gno.land/r/demo/proxy"))
+	send(fee)
+	uassert.AbortsWithMessage(t, cur, "errand: skill brief is priced; call the realm directly from an account", func() {
+		SubmitTask(cross(cur), "brief", `{"path":"gno.land/r/demo/x"}`, "")
+	})
+	testing.SetOriginSend(nil)
+}
