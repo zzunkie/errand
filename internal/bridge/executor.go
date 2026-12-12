@@ -89,7 +89,7 @@ func (e *Executor) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter
 				price = s.Price
 			}
 		}
-		id, rc, err := e.Realm.Submit(skill, input, string(ec.TaskID), price)
+		id, rc, err := e.Realm.Submit(skill, input, TaskRef(e.Realm.C, ec.TaskID), price)
 		var refused *gnochain.ChainError
 		if errors.As(err, &refused) {
 			// The realm checked the input and refused it; nothing was stored.

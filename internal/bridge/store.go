@@ -13,8 +13,8 @@ import (
 
 // RealmStore is the bridge's A2A task store. Tasks of requests in flight
 // are kept in memory, as a2a-go needs them; any other task is read back from
-// the realm. The bridge files every task with the A2A task id as its ref, so
-// TaskByRef finds it again: after a restart, or from a second bridge that
+// the realm. The bridge files every task under TaskRef of its A2A task id,
+// so TaskByRef finds it again: after a restart, or from a second bridge that
 // signs with the same key, GetTask, replies and cancellations still work.
 type RealmStore struct {
 	*taskstore.InMemory
@@ -98,7 +98,7 @@ func (s *RealmStore) refresh(ctx context.Context, st *taskstore.StoredTask) (*ta
 }
 
 func (s *RealmStore) fromRealm(id a2a.TaskID) (*a2a.Task, error) {
-	eid, ok, err := s.Realm.TaskByRef(s.Requester, string(id))
+	eid, ok, err := s.Realm.TaskByRef(s.Requester, TaskRef(s.Realm.C, id))
 	if err != nil {
 		return nil, err
 	}

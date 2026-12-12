@@ -15,6 +15,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/a2aproject/a2a-go/v2/a2a"
+
+	"github.com/zzunkie/errand/internal/bridge"
 	"github.com/zzunkie/errand/internal/errandrealm"
 )
 
@@ -153,7 +156,7 @@ func (s *site) hooks(next http.Handler) http.Handler {
 		if m := taskIDField.FindSubmatch(rec.Body.Bytes()); m != nil {
 			eid = string(m[1])
 		} else if a2aID := req.Params.Message.TaskID; a2aID != "" && s.reader != nil {
-			eid, _, _ = s.reader.TaskByRef(s.bridgeAddr, a2aID)
+			eid, _, _ = s.reader.TaskByRef(s.bridgeAddr, bridge.TaskRef(s.reader.C, a2a.TaskID(a2aID)))
 		}
 		var resp struct {
 			Error json.RawMessage `json:"error"`

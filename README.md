@@ -56,7 +56,7 @@ https://errand-a2a.vercel.app serves the two realms as public A2A agents:
 | Realm Reader (async, 0.1 GNOT) | https://errand-a2a.vercel.app/reader/.well-known/agent-card.json |
 | Lookup Desk (sync, free) | https://errand-a2a.vercel.app/lookup/.well-known/agent-card.json |
 
-A single Vercel serverless function (`hosted/`, `api/`, `vercel.json`) serves both agents, building a fresh A2A handler on each request. Because the realm stores each task under its A2A task id, the function keeps no state between requests, and any instance can serve `GetTask`, replies and cancellations from chain state. The hosted bridge signs `SubmitTask`, `AnswerTask` and `CancelTask` with its own testnet account and pays the gas and the 0.1 GNOT price, so visitors need no wallet.
+A single Vercel serverless function (`hosted/`, `api/`, `vercel.json`) serves both agents, building a fresh A2A handler on each request. Because the realm stores each task under a keyed hash of its A2A task id, the function keeps no state between requests, and any instance can serve `GetTask`, replies and cancellations from chain state. The hosted bridge signs `SubmitTask`, `AnswerTask` and `CancelTask` with its own testnet account and pays the gas and the 0.1 GNOT price, so visitors need no wallet.
 
 Realm Reader's worker runs in the same function with its own testnet key, registered with `AddWorker`, and receives the price of each brief it completes. It reads the package files (`vm/qfile`) and `Render` output from the Onyx testnet, then mainnet if needed, and sends them to `gemini-3.5-flash-lite` (with automatic model fallback) to write the brief.
 
@@ -87,7 +87,7 @@ A sync skill ends in the transaction that submits it: the realm computes the ans
 | `rejected` | `TASK_STATE_REJECTED` | worker (`RejectTask`, before claiming) | refunded |
 | `canceled` | `TASK_STATE_CANCELED` | requester (`CancelTask`) | refunded |
 
-Any other transition panics on chain. A worker must be registered with the realm to claim or reject a task. Once a worker claims a task, no other worker can ask a question on it, complete it or fail it, and replies and cancellations must come from the requester's address.
+Any other transition panics on chain. A worker must be registered with the realm to claim or reject a task. Only the worker holding a task can ask a question on it, complete it or fail it, and replies and cancellations must come from the requester's address.
 
 ## Quick start
 
@@ -108,7 +108,7 @@ errand-ask -token-file ~/.errand-token send \
 
 The bridge signs `SubmitTask`, `AnswerTask` and `CancelTask` with your key, which makes your address the requester on chain, and attaches the skill's price to `SubmitTask`. Async tasks wait in the realm's queue until a registered worker claims them.
 
-The bridge submits each task with its A2A task id as the `ref` and uses `TaskByRef` to look up any task not in memory, so a restarted bridge, or a second bridge that signs with the same key, still serves `GetTask`, replies and cancellations for those tasks.
+The bridge submits each task with an HMAC of its A2A task id, keyed by the signing key, as the `ref`, and uses `TaskByRef` to look up any task not in memory, so a restarted bridge, or a second bridge that signs with the same key, still serves `GetTask`, replies and cancellations for those tasks. The realm shows refs on its public task pages; because the ref is a hash, only the client that received the A2A task id can read, answer or cancel the task through a public bridge.
 
 The official Python SDK works the same way ([examples/clients/python_client.py](examples/clients/python_client.py)):
 
@@ -198,7 +198,7 @@ func pay(cur realm, t errand.Task) errand.Task {
 
 | function | caller | purpose |
 |---|---|---|
-| `SubmitTask(skill, input, ref) string` | requester | submit a task, with the skill's price attached for a priced skill; `ref` is an optional correlation id, unique per requester (the bridge passes the A2A task id) |
+| `SubmitTask(skill, input, ref) string` | requester | submit a task, with the skill's price attached for a priced skill; `ref` is an optional correlation id, unique per requester (the bridge passes an HMAC of the A2A task id) |
 | `CancelTask(id)` / `AnswerTask(id, reply)` | requester | withdraw a task and get its price back / answer a question |
 | `ClaimTask(id)` / `AskTask(id, q)` / `CompleteTask(id, r)` / `FailTask(id, why)` / `RejectTask(id, why)` | worker | claim a task, ask a question, finish it and get paid, or end it without a result |
 | `TaskStatus(id)` | anyone | state, A2A state name, note, result, worker, last block, price paid, payment state, found |

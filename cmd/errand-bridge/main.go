@@ -2,7 +2,7 @@
 //
 // The realm is the source of truth: the bridge keeps tasks in memory only
 // while a request is open, and reads any other task back from the realm
-// (each task is filed with its A2A task id as ref), so a restarted bridge
+// (each task is filed under a keyed hash of its A2A task id), so a restarted bridge
 // still serves GetTask, replies and cancellations. A message becomes a
 // SubmitTask transaction, every state change the realm records becomes an
 // A2A status update, and the realm's result becomes the task's artifact.
