@@ -123,7 +123,9 @@ footer { margin-top: 40px; font-size: 13px; color: var(--muted); }
   <div class="grid">
     <section>
       <p class="agent-desc" id="agent-desc"></p>
+      <p class="note" id="outage" hidden></p>
       <p class="note" id="worker-note" hidden></p>
+      <div id="agent-form">
       <h2>Skill</h2>
       <div id="skills"></div>
       <form id="form" autocomplete="off">
@@ -134,6 +136,7 @@ footer { margin-top: 40px; font-size: 13px; color: var(--muted); }
         </div>
         <div class="error" id="form-error" hidden></div>
       </form>
+      </div>
     </section>
 
     <section aria-live="polite">
@@ -198,6 +201,8 @@ let rpcId = 0;
 let task = null;      // last task seen
 let steps = [];       // timeline entries
 let pollTimer = null;
+let retryTimer = null;
+let outage = false;   // the agent card did not load; the task panel shows RECORDED
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
@@ -208,13 +213,35 @@ function logRpc(dir, obj) {
   el.scrollTop = el.scrollHeight;
 }
 
+// fetchJSON gives up after ms: the bridge reads the realms through the Onyx
+// testnet RPC, and when that RPC hangs, so does the bridge.
+async function fetchJSON(url, opts, ms) {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), ms);
+  try {
+    const res = await fetch(url, { ...opts, signal: ac.signal });
+    const text = await res.text();
+    let body = null;
+    try { body = JSON.parse(text); } catch (e) { /* not JSON */ }
+    if (body === null || (!res.ok && !body.jsonrpc)) {
+      const plain = (res.headers.get('Content-Type') || '').startsWith('text/plain');
+      throw new Error(`the bridge answered HTTP ${res.status}` + (plain && text.trim() ? ': ' + text.trim().slice(0, 160) : ''));
+    }
+    return body;
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error(`no answer from the bridge within ${ms / 1000} seconds`);
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function rpc(method, params) {
   const body = { jsonrpc: '2.0', id: ++rpcId, method, params };
   logRpc('→ ' + AGENTS[current].path + '/invoke', body);
-  const res = await fetch(AGENTS[current].path + '/invoke', {
+  const out = await fetchJSON(AGENTS[current].path + '/invoke', {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'A2A-Version': '1.0' }, body: JSON.stringify(body),
-  });
-  const out = await res.json();
+  }, 45000);
   logRpc('←', out);
   if (out.error) throw new Error(out.error.message);
   return out.result;
@@ -230,17 +257,32 @@ async function select(k) {
   withdrawWaiting();
   current = k;
   stopPolling();
+  clearTimeout(retryTimer);
   task = null; steps = [];
   renderTabs();
   renderTask();
   $('skills').innerHTML = '<p class="meta">Reading the agent card…</p>';
   $('fields').innerHTML = '';
+  loadCard(k);
+}
+
+async function loadCard(k) {
+  let c;
   try {
-    const r = await fetch(AGENTS[k].path + '/.well-known/agent-card.json');
-    card = await r.json();
+    c = await fetchJSON(AGENTS[k].path + '/.well-known/agent-card.json', {}, 20000);
   } catch (e) {
-    $('skills').innerHTML = '<p class="error">Could not load the agent card. Reload the page to try again.</p>';
+    if (current !== k) return;
+    showOutage(e);
+    retryTimer = setTimeout(() => { if (current === k) loadCard(k); }, 30000);
     return;
+  }
+  if (current !== k) return;
+  card = c;
+  if (outage) {
+    outage = false;
+    $('outage').hidden = true;
+    $('agent-form').hidden = false;
+    if (!task) renderTask();
   }
   const ext = (card.capabilities.extensions || []).find((x) => x.params && x.params.schemas) || { params: {} };
   schemas = ext.params.schemas || {};
@@ -258,16 +300,53 @@ async function select(k) {
   checkWorker();
 }
 
+// A task this page ran on the Onyx testnet, as the realm recorded it. The
+// task panel shows it while the agents cannot be reached.
+const RECORDED = {
+  when: 'Realm Reader task 7, sent from this page on 2026-12-11 at 07:30 UTC',
+  page: 'https://onyx.testnets.gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader/v2:task/7',
+  escrow: 'g1060t4l8f6mmmej8jhzwssnu66ayjv0k9ufs49j',
+  input: '{"path":"gno.land/r/demo/wugnot","words":120}',
+  steps: [
+    ['submitted', 1776893, 'Submitted by the demo bridge g122uk9kw6u4ed53rr8sd2s5cxdnmra3xxljayj4 with 0.1 GNOT, which the realm moved to the task\'s escrow address.'],
+    ['working', 1776894, 'Claimed by worker g1rhdl8qu8utnsu9f9yfzhqrqeztzkkuqqjc837c.'],
+    ['input-required', 1776895, "Which package did you mean? gno.land/r/demo/wugnot isn't on testnet or mainnet. Close paths I found: gno.land/r/gnoland/wugnot."],
+    ['working', 1776896, 'Reply recorded with AnswerTask: gno.land/r/gnoland/wugnot'],
+    ['completed', 1776897, 'Completed by worker g1rhdl8qu8utnsu9f9yfzhqrqeztzkkuqqjc837c. 0.1 GNOT paid to the worker from escrow.'],
+  ],
+  result: 'Package gno.land/r/gnoland/wugnot implements a wrapped GNOT GRC20 token on gno.land. It allows users to deposit ugnot to mint wugnot and burn wugnot to withdraw ugnot, enforcing minimum deposit limits. The package keeps state via a GRC20 token instance representing wrapped GNOT, managed through a private ledger. Exported functions include Deposit, Withdraw, TotalSupply, BalanceOf, Allowance, Transfer, Approve, TransferFrom, and Render.',
+};
+
+function recordedHTML() {
+  const r = RECORDED;
+  return `<div class="taskhead"><span class="state completed">Recorded run</span>
+    <span class="meta"><a href="${esc(r.page)}" target="_blank" rel="noopener">task page on gnoweb ↗</a></span></div>
+    <div class="meta">${esc(r.when)}<br>input <span class="mono">${esc(r.input)}</span></div>
+    <div class="pay">0.1 GNOT paid to the worker from escrow at <span class="mono">${esc(r.escrow)}</span></div>
+    <ol class="timeline">${r.steps.map(([st, h, msg]) =>
+      `<li class="${esc(st)}"><span class="tl-state">${esc(LABEL[st])}</span><span class="tl-time">block ${h}</span><div class="tl-msg">${esc(msg)}</div></li>`).join('')}</ol>
+    <div class="result"><div class="meta">Result stored in the realm</div><pre>${esc(r.result)}</pre></div>`;
+}
+
+function showOutage(err) {
+  outage = true;
+  $('agent-form').hidden = true;
+  $('worker-note').hidden = true;
+  $('outage').innerHTML = `The agent card did not load (${esc(err.message)}). The bridge reads each realm through the Onyx testnet RPC, so this usually means that RPC is down. This page tries again every 30 seconds. Meanwhile the task panel shows a task this page ran earlier, as the realm recorded it, and the <a href="https://youtu.be/fAlM8VtwWtw" target="_blank" rel="noopener">demo video</a> shows a full run.`;
+  $('outage').hidden = false;
+  if (!task) renderTask();
+}
+
 // Realm Reader's worker runs in the same deployment; its status endpoint
 // says when it is off, behind, or out of today's tasks.
 let noteTimer = null;
 async function checkWorker() {
   clearTimeout(noteTimer);
   const el = $('worker-note');
-  if (current !== 'reader') { el.hidden = true; return; }
+  if (current !== 'reader' || outage) { el.hidden = true; return; }
   let st;
-  try { st = await (await fetch('/reader/status', { cache: 'no-store' })).json(); } catch (e) { return; }
-  if (current !== 'reader') return;
+  try { st = await fetchJSON('/reader/status', { cache: 'no-store' }, 15000); } catch (e) { return; }
+  if (current !== 'reader' || outage) return;
   let msg = '';
   if (st.worker === 'off') {
     msg = "Realm Reader's worker is off right now. Tasks you send stay queued in the realm until it is back. Lookup Desk works as usual.";
@@ -352,19 +431,23 @@ async function showEscrow(addr, pay) {
   if (escrowSeen[key]) { put(escrowSeen[key]); return; }
   try {
     const r = await (await fetch(`${RPC}/abci_query?path=%22bank/balances/${encodeURIComponent(addr)}%22`, { cache: 'no-store' })).json();
-    const data = r.result.response.ResponseBase.Data;
-    const coins = data ? JSON.parse(atob(data)) : '';
-    const m = /^(\d+)ugnot$/.exec(coins);
+    const base = r.result.response.ResponseBase;
+    if (base.Error) return;
+    // An address that never held coins has no data; otherwise the data is
+    // a JSON string such as "100000ugnot".
+    const coins = base.Data ? JSON.parse(atob(base.Data)) : '';
+    if (typeof coins !== 'string') return;
+    const m = /(?:^|,)(\d+)ugnot(?:,|$)/.exec(coins);
     escrowSeen[key] = ` · balance now ${gnot(m ? m[1] : 0)}`;
     put(escrowSeen[key]);
-  } catch (e) { /* the balance is a convenience; the task page has the record */ }
+  } catch (e) { /* no balance shown; the task page has the record */ }
 }
 
 function shortHash(h) { return h && h.length > 16 ? h.slice(0, 8) + '…' + h.slice(-6) : h; }
 
 function renderTask() {
   if (!task) {
-    $('task').innerHTML = '<p class="empty">Send a task to watch it move through the A2A states. Each state change is read from the realm with its block height.</p>';
+    $('task').innerHTML = outage ? recordedHTML() : '<p class="empty">Send a task to watch it move through the A2A states. Each state change is read from the realm with its block height.</p>';
     return;
   }
   const st = stateOf(task);
@@ -399,7 +482,7 @@ function renderTask() {
 
 function stopPolling() { if (pollTimer) clearTimeout(pollTimer); pollTimer = null; }
 
-function poll(started) {
+function poll(started, failures = 0) {
   stopPolling();
   pollTimer = setTimeout(async () => {
     try {
@@ -411,9 +494,12 @@ function poll(started) {
       }
       if (!TERMINAL.has(st) && st !== 'input-required' && Date.now() - started < 15 * 60 * 1000) poll(started);
     } catch (e) {
-      poll(started);
+      if (failures >= 2 && $('waiting')) {
+        $('waiting').textContent = `Cannot read the task right now (${e.message}); retrying. The task stays in the realm, and its gnoweb page shows the latest state.`;
+      }
+      if (Date.now() - started < 15 * 60 * 1000) poll(started, failures + 1);
     }
-  }, 1500);
+  }, failures ? Math.min(1500 * 2 ** failures, 20000) : 1500);
 }
 
 // A task waiting for this page's answer is withdrawn when the page goes
