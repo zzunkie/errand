@@ -30,9 +30,9 @@ The package and both example realms run on Gno.land mainnet (`gnoland-1`) with t
 | `r/g13q...x0m2/lookup/v2`, Lookup Desk | [lookup/v2](https://gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/lookup/v2) |
 | `p/g13q...x0m2/errand/v2` | [source](https://gno.land/p/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/errand/v2$source) |
 
-Mainnet tasks were sent with `errand-ask` through a local `errand-bridge` and handled by a local `errand-worker`:
+These mainnet tasks were sent with `errand-ask` through a local `errand-bridge`:
 
-- [Task 1](https://gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader/v2:task/1): the requested path `gno.land/r/gnoland/wugnt` did not exist, so the worker asked which package was meant. After the reply named `gno.land/r/gnoland/wugnot`, the worker completed the brief and received the 0.1 GNOT (blocks 2308940 to 2308957).
+- [Task 3](https://gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader/v2:task/3): sent to Realm Reader by `g122uk9k...ayj4` and handled by `g1rhdl8q...837c` (a local `errand-worker`), both separate from the deploying account `g13qmfvt...x0m2`, which registered the worker with `AddWorker`. The requested path `gno.land/r/gnoland/wugnt` did not exist, so the worker asked which package was meant. After the reply named `gno.land/r/gnoland/wugnot`, the worker completed the brief and received the 0.1 GNOT (blocks 2309529 to 2309536).
 - [Task 2](https://gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader/v2:task/2): canceled before a worker claimed it, and `CancelTask` returned the 0.1 GNOT to the requester (blocks 2308965 and 2308967).
 - [Lookup Desk task 1](https://gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/lookup/v2:task/1): a `balance` lookup answered inside `SubmitTask` (block 2308972).
 
