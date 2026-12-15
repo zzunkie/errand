@@ -39,6 +39,9 @@ type Config struct {
 	// PrivKey, when set, is the key itself (EncodeKey output) and replaces
 	// Home/Key/PasswordFile, for hosts without a keybase on disk.
 	PrivKey string
+	// Timeout bounds each RPC request; 0 keeps the RPC client's default
+	// (60 s). Hosts with a hard time limit set it well below that limit.
+	Timeout time.Duration
 }
 
 // Client signs and reads. Calls are serialized so that one key never races
@@ -53,7 +56,11 @@ type Client struct {
 
 // Dial opens the RPC connection and, when cfg.Key is set, loads the key.
 func Dial(cfg Config) (*Client, error) {
-	rpc, err := rpcclient.NewHTTPClient(cfg.RPC)
+	var opts []rpcclient.Option
+	if cfg.Timeout > 0 {
+		opts = append(opts, rpcclient.WithRequestTimeout(cfg.Timeout))
+	}
+	rpc, err := rpcclient.NewHTTPClient(cfg.RPC, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("rpc: %w", err)
 	}
@@ -280,9 +287,10 @@ func (c *Client) simulate(tx *std.Tx) (*abci.ResponseDeliverTx, error) {
 func (c *Client) query(path string, data []byte) ([]byte, error) {
 	res, err := c.rpc.ABCIQuery(context.Background(), path, data)
 	// Queries are read-only, so retry through short RPC outages such as the
-	// load balancer's occasional 502s.
+	// load balancer's occasional 502s. A node that did not answer within the
+	// timeout is not retried: that would only multiply the wait.
 	for _, wait := range []time.Duration{300 * time.Millisecond, time.Second, 2 * time.Second} {
-		if err == nil {
+		if err == nil || errors.Is(err, context.DeadlineExceeded) {
 			break
 		}
 		time.Sleep(wait)

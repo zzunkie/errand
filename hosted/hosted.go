@@ -43,11 +43,18 @@ func env(k, def string) string {
 	return def
 }
 
+// rpcTimeout bounds each RPC request of the hosted function, so a testnet
+// node that stops answering fails the request instead of holding the
+// function until Vercel's 60 s limit (vercel.json maxDuration). It leaves
+// room for a node that waits up to 10 s for a block in BroadcastTxCommit.
+const rpcTimeout = 15 * time.Second
+
 func setup() {
 	c, err := gnochain.Dial(gnochain.Config{
 		RPC:     env("ERRAND_RPC", "https://rpc.onyx.testnets.gno.land:443"),
 		ChainID: env("ERRAND_CHAIN_ID", "onyx-1"),
 		PrivKey: os.Getenv("ERRAND_KEY"),
+		Timeout: rpcTimeout,
 	})
 	if err != nil {
 		initErr = err

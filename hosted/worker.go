@@ -197,6 +197,9 @@ func (w *worker) used(ctx context.Context, fresh bool) (int, error) {
 	}
 	lo, hi := 1, n+1 // first id created at or after since, in [lo, hi]
 	for lo < hi {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
 		mid := (lo + hi) / 2
 		if created(mid) >= since {
 			hi = mid
@@ -250,11 +253,12 @@ func newWorker(readerPath, gnoweb string) (*worker, error) {
 		RPC:     env("ERRAND_RPC", "https://rpc.onyx.testnets.gno.land:443"),
 		ChainID: env("ERRAND_CHAIN_ID", "onyx-1"),
 		PrivKey: key,
+		Timeout: rpcTimeout,
 	})
 	if err != nil {
 		return nil, err
 	}
-	main, err := gnochain.Dial(gnochain.Config{RPC: env("ERRAND_MAINNET_RPC", "https://rpc.gno.land:443")})
+	main, err := gnochain.Dial(gnochain.Config{RPC: env("ERRAND_MAINNET_RPC", "https://rpc.gno.land:443"), Timeout: rpcTimeout})
 	if err != nil {
 		return nil, err
 	}
