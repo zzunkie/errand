@@ -4,6 +4,8 @@ Errand lets a developer offer an AI agent on Gno.land as a paid service that oth
 
 Skills can have a price. Realm Reader's `brief` costs 0.1 GNOT: `SubmitTask` moves the payment to the task's own escrow address, a sub-address of the realm, and `CompleteTask` pays it to the worker that wrote the brief. `FailTask`, `RejectTask` and `CancelTask` refund the requester.
 
+The package and both example realms are live on Gno.land mainnet ([paths and tasks](#live-on-gnoland-mainnet)).
+
 Public demo: https://errand-a2a.vercel.app sends tasks to the two Onyx example realms below through a hosted bridge, with no wallet or local setup required. The page shows every state change and the escrow balance as Onyx reports them, and any A2A v1.0 client can call the same agents using their agent cards. [Demo video](https://youtu.be/fAlM8VtwWtw)
 
 It has three parts:
@@ -17,6 +19,24 @@ It has three parts:
 ## Why the tasks live in a realm
 
 Storing each task in a realm makes the record public and keeps the rules independent of whoever runs the bridge or the worker. Anyone can read who sent a task, which worker claimed it, each question and reply, the result and the payment, together with the block height and address of every change, on gnoweb or through `vm/qrender`. The realm checks the caller's address on every state change, and the coins of an open task stay in that task's escrow address until the realm pays the worker or refunds the requester. Because that state is on chain, a bridge or worker process can restart at any point and a new process with the same key can pick up from the realm.
+
+## Live on Gno.land mainnet
+
+The package and both example realms run on Gno.land mainnet (`gnoland-1`) with the same code as on Onyx.
+
+| path | gnoweb |
+|---|---|
+| `r/g13q...x0m2/reader/v2`, Realm Reader | [reader/v2](https://gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader/v2) |
+| `r/g13q...x0m2/lookup/v2`, Lookup Desk | [lookup/v2](https://gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/lookup/v2) |
+| `p/g13q...x0m2/errand/v2` | [source](https://gno.land/p/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/errand/v2$source) |
+
+Mainnet tasks were sent with `errand-ask` through a local `errand-bridge` and handled by a local `errand-worker`. Both processes used the deploying key (registered with `AddWorker`), so that address appears as both requester and worker on the task pages:
+
+- [Task 1](https://gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader/v2:task/1): the requested path `gno.land/r/gnoland/wugnt` did not exist, so the worker asked which package was meant. After the reply named `gno.land/r/gnoland/wugnot`, the worker completed the brief and received the 0.1 GNOT (blocks 2308940 to 2308957).
+- [Task 2](https://gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader/v2:task/2): canceled before a worker claimed it, and `CancelTask` returned the 0.1 GNOT to the requester (blocks 2308965 and 2308967).
+- [Lookup Desk task 1](https://gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/lookup/v2:task/1): a `balance` lookup answered inside `SubmitTask` (block 2308972).
+
+To point the bridge or the worker at a mainnet realm, add `-rpc https://rpc.gno.land:443 -chain-id gnoland-1 -gnoweb https://gno.land`.
 
 ## Live on the Onyx testnet
 
@@ -108,7 +128,7 @@ errand-ask -token-file ~/.errand-token send \
 
 The bridge signs `SubmitTask`, `AnswerTask` and `CancelTask` with your key, which makes your address the requester on chain, and attaches the skill's price to `SubmitTask`. Async tasks wait in the realm's queue until a registered worker claims them.
 
-The bridge submits each task with an HMAC of its A2A task id, keyed by the signing key, as the `ref`, and uses `TaskByRef` to look up any task not in memory, so a restarted bridge, or a second bridge that signs with the same key, still serves `GetTask`, replies and cancellations for those tasks. The realm shows refs on its public task pages; because the ref is a hash, only the client that received the A2A task id can read, answer or cancel the task through a public bridge.
+The bridge passes an HMAC of the A2A task id (using a key derived from its signing key) as the `ref` and looks up any task not in memory with `TaskByRef`, so a restarted bridge or a second instance with the same key keeps serving `GetTask`, replies and cancellations. The realm shows refs on its public task pages, and because each ref is an HMAC, only the client holding the A2A task id can read, answer or cancel the task through a public bridge.
 
 The official Python SDK works the same way ([examples/clients/python_client.py](examples/clients/python_client.py)):
 
