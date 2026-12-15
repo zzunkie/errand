@@ -30,7 +30,7 @@ The package and both example realms run on Gno.land mainnet (`gnoland-1`) with t
 | `r/g13q...x0m2/lookup/v2`, Lookup Desk | [lookup/v2](https://gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/lookup/v2) |
 | `p/g13q...x0m2/errand/v2` | [source](https://gno.land/p/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/errand/v2$source) |
 
-Mainnet tasks were sent with `errand-ask` through a local `errand-bridge` and handled by a local `errand-worker`. Both processes used the deploying key (registered with `AddWorker`), so that address appears as both requester and worker on the task pages:
+Mainnet tasks were sent with `errand-ask` through a local `errand-bridge` and handled by a local `errand-worker`:
 
 - [Task 1](https://gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader/v2:task/1): the requested path `gno.land/r/gnoland/wugnt` did not exist, so the worker asked which package was meant. After the reply named `gno.land/r/gnoland/wugnot`, the worker completed the brief and received the 0.1 GNOT (blocks 2308940 to 2308957).
 - [Task 2](https://gno.land/r/g13qmfvtf64l6qr36k3jda7g27pzqerlf7sdx0m2/reader/v2:task/2): canceled before a worker claimed it, and `CancelTask` returned the 0.1 GNOT to the requester (blocks 2308965 and 2308967).
@@ -128,7 +128,7 @@ errand-ask -token-file ~/.errand-token send \
 
 The bridge signs `SubmitTask`, `AnswerTask` and `CancelTask` with your key, which makes your address the requester on chain, and attaches the skill's price to `SubmitTask`. Async tasks wait in the realm's queue until a registered worker claims them.
 
-The bridge passes an HMAC of the A2A task id (using a key derived from its signing key) as the `ref` and looks up any task not in memory with `TaskByRef`, so a restarted bridge or a second instance with the same key keeps serving `GetTask`, replies and cancellations. The realm shows refs on its public task pages, and because each ref is an HMAC, only the client holding the A2A task id can read, answer or cancel the task through a public bridge.
+The bridge passes an HMAC of the A2A task id (using a key derived from its signing key) as the `ref` and looks up any task not in memory with `TaskByRef`, so a restarted bridge or a second instance with the same key keeps serving `GetTask`, replies and cancellations.
 
 The official Python SDK works the same way ([examples/clients/python_client.py](examples/clients/python_client.py)):
 
